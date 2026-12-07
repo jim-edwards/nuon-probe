@@ -133,12 +133,14 @@ later tests can be uploaded through the controller port instead of burned.
 
 ### Boot and takeover
 
-The player's BIOS loads `NUON.CD` and starts it. The probe then takes over
-the machine: it stops BIOS activity on the other MPEs, masks interrupts it
-does not own, and never returns to the BIOS. Leaving the probe means
-powering the player off. Before taking over, it records what the BIOS left
-behind: the state of each MPE, the interrupt configuration, the video and
-audio setup, and a snapshot of the BIOS's main-memory area.
+The player's BIOS loads `NUON.CD` and starts it. The probe keeps the BIOS
+running and uses its calls to set up video and audio and to load and start
+code on the other MPEs. Each measured region runs with its MPE's interrupts
+masked, so BIOS activity cannot disturb it. The first tests record what the
+BIOS left behind: the state of each MPE, the interrupt configuration, the
+video and audio setup, and a snapshot of the BIOS's main-memory area. A full
+takeover (stopping the BIOS everywhere) is left for later, once those
+records show what it would take.
 
 ### Output channels
 
