@@ -1,0 +1,33 @@
+/*
+ * The probe's screen: a status area and data-cell pages.
+ * Layout shared with host/nuonprobe/video.py.
+ *
+ * Copyright (c) 2026 Jim Edwards. BSD-3-Clause, see LICENSE.
+ */
+#ifndef PROBE_SCREEN_H
+#define PROBE_SCREEN_H
+
+#include "frame.h"
+
+#define STATUS_ROWS        5
+#define PAGE_PAYLOAD_WORDS 118 /* 472 bytes */
+#define PAGE_FIELDS        6   /* how long each page stays up */
+
+void screen_init(void);
+
+/* Replace one status row (0 to STATUS_ROWS-1). */
+void screen_status(const char *line, int row);
+
+/* Draw one page now. n is at most PAGE_PAYLOAD_WORDS. */
+void screen_page(const u32 *payload, int n, unsigned page_seq);
+
+/* Queue words for paged display; blocks (pumping) while the queue is full. */
+void screen_queue_words(const u32 *w, int n);
+
+/* Show the next page once the current one has been up long enough. */
+void screen_pump(void);
+
+/* Words still waiting to be shown. */
+int screen_pending(void);
+
+#endif

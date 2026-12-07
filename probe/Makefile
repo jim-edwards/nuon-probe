@@ -22,7 +22,7 @@ NUON_CD_LIMIT := 4718592
 CFLAGS = -O2 -g -mreopt -Wall
 LIBS = -lmml2d -lmutil
 
-OBJ := $(O)/main.o $(O)/frame.o $(O)/out_audio.o $(O)/audio_isr.o
+OBJ := $(O)/main.o $(O)/frame.o $(O)/out_audio.o $(O)/audio_isr.o $(O)/screen.o
 
 .PHONY: all
 all: $(B)/NUON.CD

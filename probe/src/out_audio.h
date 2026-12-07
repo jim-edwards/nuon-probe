@@ -20,7 +20,10 @@ void out_frame(int type, const u32 *payload, int n);
 /* Refill played halves of the DMA buffer. Call often. */
 void out_pump(void);
 
-/* Wait until everything queued has been handed to the audio hardware. */
+/* Also show dump chunks on screen (slow). */
+void out_set_video_dumps(int on);
+
+/* Wait until everything queued has gone out on both channels. */
 void out_flush(void);
 
 #endif

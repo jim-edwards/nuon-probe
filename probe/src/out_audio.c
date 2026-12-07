@@ -13,6 +13,7 @@
 #include <nuon/audio.h>
 #include <nuon/cache.h>
 #include "out_audio.h"
+#include "screen.h"
 
 #define DMA_BYTES  65536
 #define HALF_WORDS (DMA_BYTES / 8)
@@ -29,6 +30,7 @@ static long armed;
 static long base_mode;
 static long rate_hz;
 static unsigned seq;
+static int video_dumps;
 
 static void refill(u32 *half)
 {
@@ -46,6 +48,7 @@ static void refill(u32 *half)
 
 void out_pump(void)
 {
+    screen_pump();
     while (irq_seen != audio_irq_count) {
         irq_seen++;
         refill(armed == ENABLE_HALF_INT ? dma_buf : dma_buf + HALF_WORDS);
@@ -80,13 +83,29 @@ void out_frame(int type, const u32 *payload, int n)
     for (i = 0; i < n; i++)
         put_word(payload[i]);
     put_word(crc);
+
+    /* The screen is far slower than audio: it gets everything except the
+       channel test and, unless asked, dumps. */
+    if (type != FT_CHANNEL_TEST && (type != FT_DUMP_CHUNK || video_dumps)) {
+        u32 sync = FRAME_SYNC;
+
+        screen_queue_words(&sync, 1);
+        screen_queue_words(head, 2);
+        screen_queue_words(payload, n);
+        screen_queue_words(&crc, 1);
+    }
+}
+
+void out_set_video_dumps(int on)
+{
+    video_dumps = on;
 }
 
 void out_flush(void)
 {
     long target;
 
-    while (fifo_count > 0)
+    while (fifo_count > 0 || screen_pending() > 0)
         out_pump();
     /* The last data went into one half; it has played once both halves
        have been handed over again. */

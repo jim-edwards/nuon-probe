@@ -1,0 +1,168 @@
+/*
+ * The probe's screen: a status area and data-cell pages.
+ *
+ * Below the status area is a grid of 8x8-pixel cells, 86 by 46, starting at
+ * (16, 96). Each corner holds a 5x5-cell block with a white 3x3 finder
+ * square. The other cells carry a 480-byte page row by row, most
+ * significant bit first: page_seq and length (one word), 472 payload bytes,
+ * then a CRC-32 of the first 476 bytes.
+ *
+ * Copyright (c) 2026 Jim Edwards. BSD-3-Clause, see LICENSE.
+ */
+#include <nuon/dma.h>
+#include <nuon/mutil.h>
+#include <nuon/bios.h>
+#include <nuon/mml2d.h>
+#include <nuon/video.h>
+#include "screen.h"
+
+#define SCREEN_W 720
+#define SCREEN_H 480
+#define CELL     8
+#define GRID_X0  16
+#define GRID_Y0  96
+#define COLS     86
+#define ROWS     46
+#define BLOCK    5
+#define STATUS_Y0 16
+#define ROW_H     14
+
+#define PAGE_WORDS 120
+#define QUEUE_WORDS 65536
+
+/* YCrCb colours */
+#define COL_BLACK 0x10808000
+#define COL_WHITE 0xEB808000
+#define COL_GREY  0x60808000
+
+static mmlSysResources sys_res;
+static mmlGC gc;
+static mmlDisplayPixmap screen;
+
+static u32 *queue;
+static int q_head, q_tail, q_count;
+static unsigned next_page_seq;
+static long last_page_field;
+
+static void fill_block(int x, int y, long colour)
+{
+    _DMABiLinear(screen.dmaFlags | DMA_DIRECT_BIT, screen.memP,
+                 (8 << 16) | x, (8 << 16) | y, (void *)colour);
+}
+
+static void fill_cell(int c, int r, long colour)
+{
+    fill_block(GRID_X0 + c * CELL, GRID_Y0 + r * CELL, colour);
+}
+
+static int reserved(int c, int r)
+{
+    return (c < BLOCK || c >= COLS - BLOCK) && (r < BLOCK || r >= ROWS - BLOCK);
+}
+
+static void draw_finder(int c0, int r0)
+{
+    int c, r;
+
+    for (r = r0; r < r0 + 3; r++)
+        for (c = c0; c < c0 + 3; c++)
+            fill_cell(c, r, COL_WHITE);
+}
+
+void screen_init(void)
+{
+    int x, y;
+
+    mmlPowerUpGraphics(&sys_res);
+    mmlInitGC(&gc, &sys_res);
+    mmlInitDisplayPixmaps(&screen, &sys_res, SCREEN_W, SCREEN_H, e888Alpha, 1, 0);
+    for (y = 0; y < SCREEN_H; y += 8)
+        for (x = 0; x < SCREEN_W; x += 8) {
+            int status = y >= STATUS_Y0 && y < GRID_Y0 && x >= 16 && x < SCREEN_W - 16;
+            fill_block(x, y, status ? COL_GREY : COL_BLACK);
+        }
+    draw_finder(1, 1);
+    draw_finder(COLS - 4, 1);
+    draw_finder(1, ROWS - 4);
+    draw_finder(COLS - 4, ROWS - 4);
+    mmlSimpleVideoSetup(&screen, &sys_res, eTwoTapVideoFilter);
+
+    queue = _MemAlloc(QUEUE_WORDS * 4, 16, kMemSDRAM);
+    last_page_field = _VidSync(-1) - PAGE_FIELDS;
+}
+
+void screen_status(const char *line, int row)
+{
+    int x, y = STATUS_Y0 + row * ROW_H;
+
+    if (row < 0 || row >= STATUS_ROWS)
+        return;
+    /* clear the row's 14-pixel band, then draw the text */
+    for (x = 16; x < SCREEN_W - 16; x += 8) {
+        fill_block(x, y, COL_GREY);
+        fill_block(x, y + 6, COL_GREY);
+    }
+    DebugWS(screen.dmaFlags, screen.memP, 24, y + 1, COL_WHITE, line);
+}
+
+void screen_page(const u32 *payload, int n, unsigned page_seq)
+{
+    u32 page[PAGE_WORDS];
+    int i, c, r, bit;
+
+    page[0] = (u32)(page_seq & 0xFFFF) << 16 | (u32)(n * 4);
+    for (i = 0; i < PAGE_PAYLOAD_WORDS; i++)
+        page[1 + i] = i < n ? payload[i] : 0;
+    page[PAGE_WORDS - 1] = frame_crc32(0, page, PAGE_WORDS - 1);
+
+    bit = 0;
+    for (r = 0; r < ROWS; r++)
+        for (c = 0; c < COLS; c++) {
+            long colour = COL_BLACK;
+
+            if (reserved(c, r))
+                continue;
+            if (bit < PAGE_WORDS * 32 &&
+                (page[bit >> 5] >> (31 - (bit & 31)) & 1))
+                colour = COL_WHITE;
+            fill_cell(c, r, colour);
+            bit++;
+        }
+}
+
+void screen_queue_words(const u32 *w, int n)
+{
+    int i;
+
+    if (!queue)
+        return;
+    for (i = 0; i < n; i++) {
+        while (q_count == QUEUE_WORDS)
+            screen_pump();
+        queue[q_head] = w[i];
+        q_head = (q_head + 1) % QUEUE_WORDS;
+        q_count++;
+    }
+}
+
+void screen_pump(void)
+{
+    u32 payload[PAGE_PAYLOAD_WORDS];
+    long field = _VidSync(-1);
+    int n;
+
+    if (q_count == 0 || field - last_page_field < PAGE_FIELDS)
+        return;
+    for (n = 0; n < PAGE_PAYLOAD_WORDS && q_count > 0; n++) {
+        payload[n] = queue[q_tail];
+        q_tail = (q_tail + 1) % QUEUE_WORDS;
+        q_count--;
+    }
+    screen_page(payload, n, next_page_seq++);
+    last_page_field = field;
+}
+
+int screen_pending(void)
+{
+    return q_count;
+}
