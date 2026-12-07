@@ -1,4 +1,4 @@
-# T0: identity. Placeholder tests until the runner exists.
+# T0: identity.
 
 [[test]]
 id = 0
@@ -19,3 +19,15 @@ entry = "_t_self_constants"
 kind = "identity"
 risk = 0
 values = ["a", "b"]
+
+[[test]]
+id = 2
+name = "hang_mpe1"
+group = 0
+mpe = 1
+entry = "_t_hang"
+kind = "functional"
+risk = 1
+values = []
+timeout_us = 200000
+nuance_only = true

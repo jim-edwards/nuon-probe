@@ -1,18 +1,29 @@
 /*
- * NUON probe disc: boot sequence.
+ * NUON probe disc: boot sequence and suite loop.
  *
  * Copyright (c) 2026 Jim Edwards. BSD-3-Clause, see LICENSE.
  */
 
 #include <nuon/bios.h>
+#include <nuon/joystick.h>
 #include <nuon/msprintf.h>
 #include <nuon/time.h>
+#include <nuon/video.h>
 #include "version.h"
 #include "frame.h"
+#include "mpe.h"
 #include "out_audio.h"
 #include "screen.h"
 
-#define SUITE_HASH 0
+#define MAX_TESTS  4096
+#define MAX_VALUES 1000
+
+extern u32 suite_count;
+extern u32 suite_hash;
+extern suite_entry suite_table[];
+
+static unsigned char skip[MAX_TESTS];
+static u32 result[2 + MAX_VALUES];
 
 static u32 boot_nonce(void)
 {
@@ -33,9 +44,100 @@ static void send_run_header(void)
         out_frame(FT_CHANNEL_TEST, pattern, CHANNEL_PATTERN_WORDS);
     header[0] = PROBE_VERSION;
     header[1] = boot_nonce();
-    header[2] = SUITE_HASH;
+    header[2] = suite_hash;
     header[3] = out_rate();
     out_frame(FT_RUN_HEADER, header, 4);
+}
+
+static unsigned buttons(void)
+{
+    return _Controller ? _Controller[1].buttons : 0;
+}
+
+/* Wait one video field, keeping the output going. */
+static void next_field(void)
+{
+    long field = _VidSync(-1);
+
+    while (_VidSync(-1) == field)
+        out_pump();
+}
+
+static void show_skip_entry(int i)
+{
+    char line[SPRINTF_MAX];
+
+    msprintf(line, "test %d/%ld id %08lx  %s", i + 1, (long)suite_count,
+             (long)suite_table[i].id, skip[i] ? "skip" : "run");
+    screen_status(line, 3);
+}
+
+/* Holding START during the first two seconds opens the skip list. */
+static void skip_menu(void)
+{
+    unsigned prev, now;
+    int i, cursor = 0;
+
+    for (i = 0; i < 120 && !(buttons() & JOY_START); i++)
+        next_field();
+    if (!(buttons() & JOY_START) || suite_count == 0)
+        return;
+
+    screen_status("skip list: up/down move, a toggles, start runs", 2);
+    while (buttons() & JOY_START)
+        next_field();
+    show_skip_entry(cursor);
+    prev = buttons();
+    for (;;) {
+        next_field();
+        now = buttons();
+        if ((now & ~prev) & JOY_START)
+            break;
+        if ((now & ~prev) & JOY_UP && cursor > 0)
+            cursor--;
+        if ((now & ~prev) & JOY_DOWN && cursor < (int)suite_count - 1)
+            cursor++;
+        if ((now & ~prev) & JOY_A)
+            skip[cursor] = !skip[cursor];
+        if (now != prev)
+            show_skip_entry(cursor);
+        prev = now;
+    }
+    screen_status("", 3);
+}
+
+static void run_suite(void)
+{
+    char line[SPRINTF_MAX];
+    u32 i, sent = 0, skipped = 0, end[2];
+    u32 count = suite_count < MAX_TESTS ? suite_count : MAX_TESTS;
+
+    mpe_setup();
+    for (i = 0; i < count; i++) {
+        const suite_entry *t = &suite_table[i];
+        int status, n = 0;
+
+        msprintf(line, "test %ld/%ld id %08lx", (long)i + 1, (long)count, (long)t->id);
+        screen_status(line, 2);
+        if (skip[i]) {
+            status = ST_SKIPPED;
+        } else {
+            status = mpe_run_test(t, result + 2, MAX_VALUES, t->timeout_us);
+            if (status == ST_OK)
+                n = t->nvalues < MAX_VALUES ? t->nvalues : MAX_VALUES;
+        }
+        if (status == ST_SKIPPED)
+            skipped++;
+        result[0] = t->id;
+        result[1] = status;
+        out_frame(FT_RESULT, result, 2 + n);
+        sent++;
+    }
+    end[0] = sent;
+    end[1] = skipped;
+    out_frame(FT_RUN_END, end, 2);
+    msprintf(line, "done: %ld results, %ld skipped", (long)sent, (long)skipped);
+    screen_status(line, 2);
 }
 
 int main(void)
@@ -49,11 +151,15 @@ int main(void)
 
     if (out_init() < 0) {
         screen_status("audio: out of memory", 1);
-    } else {
-        msprintf(line, "audio %ld hz", out_rate());
-        screen_status(line, 1);
-        send_run_header();
+        for (;;)
+            ;
     }
+    msprintf(line, "audio %ld hz, suite %08lx", out_rate(), (long)suite_hash);
+    screen_status(line, 1);
+    send_run_header();
+
+    skip_menu();
+    run_suite();
 
     for (;;)
         out_pump();

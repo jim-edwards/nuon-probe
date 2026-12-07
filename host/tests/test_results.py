@@ -1,0 +1,39 @@
+# Copyright (c) 2026 Jim Edwards. BSD-3-Clause, see LICENSE.
+import unittest
+
+from nuonprobe import results
+from nuonprobe.frames import RESULT, RUN_END, RUN_HEADER, Frame
+
+SUITE = {"hash": 77, "tests": [
+    {"full_id": 0x00000000, "name": "consts", "values": ["a", "b"], "kind": "identity"},
+    {"full_id": 0x01000002, "name": "loop", "values": ["t0"], "kind": "timing"},
+]}
+
+
+def frame(seq, type, payload):
+    return Frame(seq, type, 0, payload, 0)
+
+
+class BuildTest(unittest.TestCase):
+    def test_build_maps_values(self):
+        frames = [frame(0, RUN_HEADER, [0x10000, 5, 77, 48000]),
+                  frame(1, RESULT, [0x00000000, 0, 11, 22]),
+                  frame(2, RESULT, [0x01000002, 3]),
+                  frame(3, RUN_END, [2, 0])]
+        r = results.build(frames, SUITE)
+        self.assertEqual(r["disc_version"], 0x10000)
+        self.assertEqual(r["suite_hash"], 77)
+        self.assertTrue(r["suite_matches"])
+        self.assertEqual(r["tests"]["consts"],
+                         {"id": 0, "status": "ok", "values": {"a": 11, "b": 22}, "derived": {}})
+        self.assertEqual(r["tests"]["loop"]["status"], "timeout")
+        self.assertEqual(r["tests"]["loop"]["values"], {})
+        self.assertEqual(r["run_end"], {"sent": 2, "skipped": 0})
+
+    def test_unknown_id_kept(self):
+        r = results.build([frame(0, RESULT, [0x09000009, 0, 1])], SUITE)
+        self.assertEqual(r["tests"]["unknown_09000009"]["values"], {"v0": 1})
+
+    def test_suite_mismatch_flagged(self):
+        r = results.build([frame(0, RUN_HEADER, [0x10000, 5, 78, 48000])], SUITE)
+        self.assertFalse(r["suite_matches"])

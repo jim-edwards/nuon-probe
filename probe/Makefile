@@ -13,8 +13,12 @@ export PATH := $(PATH):$(SDK)/bin/linux:$(VMLABS)/bin/linux
 
 include $(VMLABS)/util/nuon_build_tools.mk
 
-B := ../build
+# B is the output directory. NUANCE=1 adds the nuance_only tests, for runs
+# in the emulator; the burned disc is built without them.
+B ?= ../build
+NUANCE ?= 0
 O := $(B)/obj
+SUITE_FLAGS := $(if $(filter 1,$(NUANCE)),--nuance,)
 
 # NUON.CD may not exceed 4.5 MB.
 NUON_CD_LIMIT := 4718592
@@ -25,7 +29,7 @@ LIBS = -lmml2d -lmutil
 PYTHON ?= python3
 
 OBJ := $(O)/main.o $(O)/frame.o $(O)/out_audio.o $(O)/audio_isr.o $(O)/screen.o \
-	$(O)/tests_self.o $(O)/suite_table.o \
+	$(O)/tests_self.o $(O)/mpe.o $(O)/suite_table.o \
 	$(patsubst asm/%.s,$(O)/%.o,$(wildcard asm/*.s))
 
 .PHONY: all
@@ -53,10 +57,10 @@ $(O)/%.o: src/%.s | $(O)
 	$(AS) -o $@ $<
 
 $(O)/%.o: asm/%.s asm/*.i | $(O)
-	$(AS) -o $@ $<
+	$(AS) -I asm -o $@ $<
 
-$(B)/suite_table.s $(B)/suite.json: ../suite/*.toml ../host/nuonprobe/suite.py | $(O)
-	cd .. && PYTHONPATH=host $(PYTHON) -m nuonprobe.suite suite build/suite_table.s build/suite.json
+$(B)/suite_table.s $(B)/suite.json: ../suite/*.toml ../host/nuonprobe/suite.py Makefile | $(O)
+	PYTHONPATH=../host $(PYTHON) -m nuonprobe.suite ../suite $(B)/suite_table.s $(B)/suite.json $(SUITE_FLAGS)
 
 $(O)/suite_table.o: $(B)/suite_table.s | $(O)
 	$(AS) -o $@ $<
