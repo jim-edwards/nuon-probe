@@ -32,6 +32,7 @@ def build(frames, suite):
                                 "derived": _derive(test, dict(zip(names, values)))}
         elif f.type == RUN_END and len(f.payload) >= 2:
             r["run_end"] = {"sent": f.payload[0], "skipped": f.payload[1]}
+    r["summary"] = summarize_cache(r["tests"])
     return r
 
 
@@ -42,7 +43,10 @@ def _derive(test, values):
         return derive_t1(values)
     params = test.get("params", {})
     if test.get("kind") == "timing" and "repeat" in params:
-        return derive_timing(values, params["repeat"], params["loops"], params["packets"])
+        d = derive_timing(values, params["repeat"], params["loops"], params["packets"])
+        if "longs" in params and d["cycles_per_group"]:
+            d.update(derive_dma_rate(d["cycles_per_group"], params["longs"]))
+        return d
     return {}
 
 
@@ -107,4 +111,50 @@ def derive_timing(values, repeat, loops, packets):
     if NO_REPLY not in t:
         us = (t[0] - t[1]) - (t[2] - t[3])
         out["cycles_per_group_timer"] = round(us * 54 / groups, 2)
+    return out
+
+
+def derive_dma_rate(cycles_per_dma, longs):
+    return {"cycles_per_dma": cycles_per_dma,
+            "bytes_per_cycle": round(longs * 4 / cycles_per_dma, 3)}
+
+
+def _median(xs):
+    xs = sorted(xs)
+    n = len(xs)
+    return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2
+
+
+def derive_cache(small, big):
+    """small, big: {stride: cycles per load} for a region that stays cached
+    and one that does not. A miss costs about the same once the stride
+    reaches the line size, so the line is the first stride on that plateau."""
+    top = max(big.values())
+    line = min(s for s, c in big.items() if c >= 0.95 * top)
+    plateau = [c for s, c in big.items() if s >= line]
+    return {"hit": _median(list(small.values())), "miss": _median(plateau),
+            "line_bytes": line}
+
+
+def summarize_cache(tests):
+    """derive_cache for each bus swept by T4, from the test names
+    <bus>_r<region>_s<stride>_mpe0."""
+    sweeps = {}
+    for name, t in tests.items():
+        parts = name.split("_")
+        if len(parts) < 4 or not parts[-3].startswith("r") or not parts[-2].startswith("s"):
+            continue
+        cpp = t.get("derived", {}).get("cycles_per_group")
+        if cpp is None:
+            continue
+        try:
+            region, stride = int(parts[-3][1:]), int(parts[-2][1:])
+        except ValueError:
+            continue
+        sweeps.setdefault("_".join(parts[:-3]), {}).setdefault(region, {})[stride] = cpp
+    out = {}
+    for bus, regions in sweeps.items():
+        if len(regions) == 2:
+            small, big = (regions[r] for r in sorted(regions))
+            out[f"cache_{bus}"] = derive_cache(small, big)
     return out

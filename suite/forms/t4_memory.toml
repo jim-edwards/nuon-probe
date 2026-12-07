@@ -1,0 +1,26 @@
+# T4: memory and caches. Each sweep loads at every stride, wrapping within
+# each region: a 256-byte region stays cached, a 64 KB one keeps missing.
+# MPEs 0 and 3 have caches and can load from the buses; MPE 3 runs the BIOS,
+# so the bus sweeps run on MPE 0. Loads only: nothing here writes memory.
+
+[[sweep]]
+name = "main"
+base = 0x40400000
+strides = [4, 8, 16, 32, 64, 128, 256, 512]
+regions = [256, 65536]
+mpes = [0]
+
+[[sweep]]
+name = "system"
+base = 0x80400000
+strides = [4, 8, 16, 32, 64, 128, 256, 512]
+regions = [256, 65536]
+mpes = [0]
+
+# Local data RAM, for comparison.
+[[sweep]]
+name = "local"
+base = 0x20100000
+strides = [4, 16, 64]
+regions = [256, 2048]
+mpes = [0, 1, 2]

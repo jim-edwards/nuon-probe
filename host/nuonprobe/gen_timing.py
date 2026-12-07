@@ -10,6 +10,7 @@ result addresses, r10 for read data, r12 for loop counts.
 """
 
 import argparse
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -135,11 +136,22 @@ REGS = {"{a}": "r20", "{b}": "r21", "{c}": "r22", "{d}": "r23", "{m}": "r19",
         "{va}": "v6", "{vb}": "v7"}
 SCRATCH = 0x20100800  # data RAM the tests may load from and store to
 
-INIT = ["mv_s #1,r20", "mv_s #2,r21", "mv_s #3,r22", "mv_s #4,r23",
-        f"mv_s #${SCRATCH:08X},r19", f"mv_s #${SCRATCH:08X},r18",
-        "mv_s #$10000,r24", "mv_s #$20000,r25", "mv_s #$30000,r26", "mv_s #$40000,r27",
-        "mv_s #$10000,r28", "mv_s #$20000,r29", "mv_s #$30000,r30", "mv_s #$40000,r31",
-        "st_s #100000,rc0", "st_s #100000,rc1", "st_s #0,rx", "st_s #0,ry"]
+
+
+def _init(base=SCRATCH):
+    """Fresh registers. {m} (r19) and r18 point at base."""
+    return ["mv_s #1,r20", "mv_s #2,r21", "mv_s #3,r22", "mv_s #4,r23",
+            f"mv_s #${base:08X},r19", f"mv_s #${base:08X},r18",
+            "mv_s #$10000,r24", "mv_s #$20000,r25", "mv_s #$30000,r26", "mv_s #$40000,r27",
+            "mv_s #$10000,r28", "mv_s #$20000,r29", "mv_s #$30000,r30", "mv_s #$40000,r31",
+            "st_s #100000,rc0", "st_s #100000,rc1", "st_s #0,rx", "st_s #0,ry"]
+
+
+INIT = _init()
+
+DMA_CMD = 0x20100400       # command structure in data RAM (vector aligned)
+DMA_INTERNAL = 0x20100600  # local end of the transfer
+DMA_READ = 1 << 13
 
 
 @dataclass
@@ -150,6 +162,10 @@ class Form:
     loops: int = 1024
     mpes: tuple = (0, 1, 2)
     observe: str = ""  # register to report after one untimed run (hazards)
+    base: int = SCRATCH  # where {m} points
+    per_loop: tuple = ()  # packets run once per loop, in both loops
+    setup: tuple = ()  # lines run once before timing
+    longs: int = 0  # DMA length, for the rate
 
 
 def load_forms(path):
@@ -167,55 +183,103 @@ def load_forms(path):
                               [h["producer"]] + ["nop"] * d + [h["consumer"]],
                               h.get("repeat", 16), h.get("loops", 1024),
                               tuple(h.get("mpes", (0, 1, 2))), h.get("observe", "")))
+    for w in data.get("sweep", []):
+        forms += _sweep_forms(w)
+    for d in data.get("dma", []):
+        forms.append(_dma_form(d))
     return forms
 
 
-def _packet(asm, text, next_label):
-    text = text.replace("{next}", next_label)
+def _sweep_forms(w):
+    """Loads at each stride, wrapping within each region size: a small region
+    stays cached, a large one keeps missing."""
+    forms = []
+    for region in w["regions"]:
+        for stride in w["strides"]:
+            forms.append(Form(
+                f"{w['name']}_r{region}_s{stride}",
+                ["ld_s ({m}),{b}", f"add #{stride},{{m}}"],
+                w.get("repeat", 64), w.get("loops", 1024), tuple(w.get("mpes", (0,))),
+                base=w["base"],
+                per_loop=("sub r18,{m}", f"and #${region - 1:08X},{{m}}", "add r18,{m}")))
+    return forms
+
+
+def _dma_form(d):
+    """One linear DMA per packet: wait until the command pointer is free,
+    start the command, wait until nothing is active."""
+    ctl, ptr = ("mdmactl", "mdmacptr") if d["bus"] == "main" else ("odmactl", "odmacptr")
+    flags = d["longs"] << 16 | (DMA_READ if d["read"] else 0)
+    internal = d.get("internal", DMA_INTERNAL)
+    setup = (f"mv_s #${DMA_CMD:08X},r17",
+             f"mv_s #${flags:08X},r13", "st_s r13,(r17)",
+             f"mv_s #${DMA_CMD + 4:08X},r16", f"mv_s #${d['base']:08X},r13", "st_s r13,(r16)",
+             f"mv_s #${DMA_CMD + 8:08X},r16", f"mv_s #${internal:08X},r13", "st_s r13,(r16)")
+    packet = "\n".join(["{@p}:", f"ld_s {ctl},r13", "nop", "btst #4,r13", "bra ne,{@p},nop",
+                        f"st_s r17,{ptr}",
+                        "{@w}:", f"ld_s {ctl},r13", "nop", "and #$F,r13", "bra ne,{@w},nop"])
+    return Form(d["name"], [packet], d.get("repeat", 16), d.get("loops", 256),
+                tuple(d.get("mpes", (1, 2))), setup=setup, longs=d["longs"])
+
+
+def _packet(asm, text):
+    """Emit one packet ("a|b" shares a packet) or a multi-line snippet.
+    {next} is a label just after it; {@name} is a label unique to this copy."""
+    nxt = asm.label("n") if "{next}" in text else None
+    if nxt:
+        text = text.replace("{next}", nxt)
+    labels = {}
+    text = re.sub(r"\{@(\w+)\}", lambda m: labels.setdefault(m.group(1), asm.label(m.group(1))),
+                  text)
     for key, reg in REGS.items():
         text = text.replace(key, reg)
-    instrs = [i.strip() for i in text.split("|")]
-    if len(instrs) == 1:
-        asm(instrs[0])
+    if "\n" in text:
+        for line in text.split("\n"):
+            asm(line.strip())
     else:
-        asm("{")
-        for i in instrs:
-            asm(i)
-        asm("}")
+        instrs = [i.strip() for i in text.split("|")]
+        if len(instrs) == 1:
+            asm(instrs[0])
+        else:
+            asm("{")
+            for i in instrs:
+                asm(i)
+            asm("}")
+    if nxt:
+        asm(f"{nxt}:")
 
 
 def _timed_form(form):
     def body(asm):
-        for line in INIT:
+        for line in _init(form.base) + list(form.setup):
             asm(line)
         asm.short_stamp(0)
         asm(f"mv_s #{form.loops},r12")
         asm(f"{asm.entry}_body:")
         for _ in range(form.repeat):
             for packet in form.packets:
-                if "{next}" in packet:
-                    nxt = asm.label("n")
-                    _packet(asm, packet, nxt)
-                    asm(f"{nxt}:")
-                else:
-                    _packet(asm, packet, "")
+                _packet(asm, packet)
+        for packet in form.per_loop:
+            _packet(asm, packet)
         asm("sub #1,r12")
         asm(f"bra ne,{asm.entry}_body,nop")
         asm.short_stamp(4)
-        # the overhead: the same loop with nothing in it
+        # the overhead: the same loop without the repeated packets
         asm.short_stamp(8)
         asm(f"mv_s #{form.loops},r12")
         asm(f"{asm.entry}_over:")
+        for packet in form.per_loop:
+            _packet(asm, packet)
         asm("sub #1,r12")
         asm(f"bra ne,{asm.entry}_over,nop")
         asm.short_stamp(12)
         if form.observe:
             # One untimed run from fresh registers: does the consumer see the
             # producer's result, or the value from before it?
-            for line in INIT:
+            for line in _init(form.base):
                 asm(line)
             for packet in form.packets:
-                _packet(asm, packet, "")
+                _packet(asm, packet)
             asm.store(REGS.get(form.observe, form.observe), len(TIMING_VALUES))
     return body
 
@@ -231,8 +295,10 @@ def generate_forms(forms, group):
                           "mpe": m, "entry": entry, "kind": "timing", "risk": group,
                           "values": TIMING_VALUES + (["observed"] if form.observe else []),
                           "params": {"repeat": form.repeat, "loops": form.loops,
-                                     "packets": len(form.packets)}})
-    title = {2: "T2: instruction timing", 3: "T3: hazards"}.get(group, f"T{group}")
+                                     "packets": len(form.packets),
+                                     **({"longs": form.longs} if form.longs else {})}})
+    title = {2: "T2: instruction timing", 3: "T3: hazards", 4: "T4: memory and caches",
+             5: "T5: DMA"}.get(group, f"T{group}")
     return header(title) + "".join(blocks), tests
 
 
@@ -263,7 +329,8 @@ def main(argv=None):
     out.mkdir(parents=True, exist_ok=True)
     (out / "t0_video.s").write_text(generate_t0_video())
     (out / "t1_timebase.s").write_text(generate_t1())
-    for name, group in (("t2_instructions", 2), ("t3_hazards", 3)):
+    for name, group in (("t2_instructions", 2), ("t3_hazards", 3), ("t4_memory", 4),
+                        ("t5_dma", 5)):
         asm, tests = generate_forms(load_forms(Path(args.forms_dir) / f"{name}.toml"), group)
         (out / f"{name}.s").write_text(asm)
         write_tests_toml(tests, out / f"{name}.toml")

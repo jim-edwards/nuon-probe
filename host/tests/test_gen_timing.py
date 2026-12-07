@@ -86,11 +86,12 @@ class GenTimingTest(unittest.TestCase):
 
     @unittest.skipUnless(LLAMA.exists(), "VM Labs SDK not found")
     def test_suite_forms_assemble(self):
-        for name, group in (("t2_instructions.toml", 2), ("t3_hazards.toml", 3)):
+        for name, group in (("t2_instructions.toml", 2), ("t3_hazards.toml", 3),
+                            ("t4_memory.toml", 4), ("t5_dma.toml", 5)):
             asm, tests = generate_forms(load_forms(ROOT / "suite" / "forms" / name), group)
             proc = assemble(asm)
             self.assertEqual(proc.returncode, 0, name + "\n" + proc.stdout + proc.stderr)
-            self.assertGreater(len(tests), 10)
+            self.assertGreater(len(tests), 10, name)
 
 
 def stamp(cycles, us):
