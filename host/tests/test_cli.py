@@ -1,4 +1,6 @@
 # Copyright (c) 2026 Jim Edwards. BSD-3-Clause, see LICENSE.
+import contextlib
+import io
 import json
 import struct
 import subprocess
@@ -47,7 +49,8 @@ class DecodeTest(unittest.TestCase):
     def test_decode_writes_results(self):
         with tempfile.TemporaryDirectory() as d:
             suite = write_run(d)
-            cli.main(["decode", d, "--suite", str(suite)])
+            with contextlib.redirect_stdout(io.StringIO()):
+                cli.main(["decode", d, "--suite", str(suite)])
             r = json.loads((Path(d) / "results.json").read_text())
         self.assertEqual(r["channel"], {"spdif": "exact", "video": "ok"})
         self.assertTrue(r["video_agrees"])
