@@ -305,11 +305,16 @@ source comments summarise and link to these pages.
 - Which MPE hosts the monitor, and how the probe stops BIOS activity.
 - Names of tests, files and tools.
 
-## Open questions for Jim
+## Lab setup (decided 2026-12-06)
 
-1. Is the capture hardware on this machine, or on another PC?
-2. Is the N501 on a switchable outlet (for example a Home Assistant smart
-   plug), so it can be power-cycled from the host after a hang?
-3. Is there an RP2040 board and a NUON controller or extension cable to cut
-   for the link adapter?
-4. Should this repository be published on GitHub, and under which name?
+- The S/PDIF and component capture cards are installed in the development
+  machine, the same one that runs the host tools.
+- The N501's power will be switchable from the host, so the host can
+  power-cycle it after a hang.
+- An RP2040 board and a NUON controller or extension cable are available for
+  the link adapter.
+- This repository is published as `jim-edwards/nuon-probe` on GitHub.
+
+Until the capture cards and power control are in place, the host tools are
+tested against synthetic captures generated from the same frame and cell
+formats.
