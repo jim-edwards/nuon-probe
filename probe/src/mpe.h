@@ -30,7 +30,9 @@ typedef struct {
 /* Free MPEs 0-2 for tests (shuts the media MPE down). */
 void mpe_setup(void);
 
-/* Run one test. Fills values (at most max_values) when it returns ST_OK. */
-int mpe_run_test(const suite_entry *t, u32 *values, int max_values, u32 timeout_us);
+/* Run one test. Fills values (at most max_values) when it returns ST_OK,
+   and the time it took in microseconds, as the BIOS clock tells it. */
+int mpe_run_test(const suite_entry *t, u32 *values, int max_values, u32 timeout_us,
+                 u32 *elapsed_us);
 
 #endif

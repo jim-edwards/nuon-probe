@@ -24,7 +24,7 @@ extern u32 suite_hash;
 extern suite_entry suite_table[];
 
 static unsigned char skip[MAX_TESTS];
-static u32 result[2 + MAX_VALUES];
+static u32 result[3 + MAX_VALUES];
 
 static u32 boot_nonce(void)
 {
@@ -117,13 +117,14 @@ static void run_suite(void)
     for (i = 0; i < count; i++) {
         const suite_entry *t = &suite_table[i];
         int status, n = 0;
+        u32 elapsed = 0;
 
         msprintf(line, "test %ld/%ld id %08lx", (long)i + 1, (long)count, (long)t->id);
         screen_status(line, 2);
         if (skip[i]) {
             status = ST_SKIPPED;
         } else {
-            status = mpe_run_test(t, result + 2, MAX_VALUES, t->timeout_us);
+            status = mpe_run_test(t, result + 3, MAX_VALUES, t->timeout_us, &elapsed);
             if (status == ST_OK)
                 n = t->nvalues < MAX_VALUES ? t->nvalues : MAX_VALUES;
         }
@@ -131,7 +132,8 @@ static void run_suite(void)
             skipped++;
         result[0] = t->id;
         result[1] = status;
-        out_frame(FT_RESULT, result, 2 + n);
+        result[2] = elapsed;
+        out_frame(FT_RESULT, result, 3 + n);
         sent++;
     }
     end[0] = sent;

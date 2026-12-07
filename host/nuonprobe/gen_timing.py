@@ -10,14 +10,16 @@ result addresses, r10 for read data, r12 for loop counts.
 """
 
 import argparse
+import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 
 COMM_VDG, COMM_MISCIO = 65, 69
 VID_HCNT, VID_VCNT = 0x0084, 0x008C
 IO_TIMERPRE, IO_TIMER0, IO_TIMER1, IO_TIMER2 = 0x0000, 0x0001, 0x0002, 0x0003
 
-# How long to wait for a reply before recording NO_REPLY.
-REPLY_POLLS = 20000
+# How long to wait for a reply before recording NO_REPLY (about 200 us).
+REPLY_POLLS = 2000
 
 STAMP_FIELDS = ["vcnt", "hcnt", "vcnt2", "timerpre", "timer0", "timer1", "timer2"]
 STAMP_VALUES = len(STAMP_FIELDS)
@@ -61,6 +63,14 @@ class Asm:
         reads = [(COMM_VDG, VID_VCNT), (COMM_VDG, VID_HCNT), (COMM_VDG, VID_VCNT),
                  (COMM_MISCIO, IO_TIMERPRE), (COMM_MISCIO, IO_TIMER0),
                  (COMM_MISCIO, IO_TIMER1), (COMM_MISCIO, IO_TIMER2)]
+        for i, (target, reg) in enumerate(reads):
+            self.comm_read(target, reg, "r10")
+            self.store("r10", index + i)
+
+    def short_stamp(self, index):
+        """Four values from index on: vcnt, hcnt, vcnt again, timer1."""
+        reads = [(COMM_VDG, VID_VCNT), (COMM_VDG, VID_HCNT), (COMM_VDG, VID_VCNT),
+                 (COMM_MISCIO, IO_TIMER1)]
         for i, (target, reg) in enumerate(reads):
             self.comm_read(target, reg, "r10")
             self.store("r10", index + i)
@@ -114,14 +124,149 @@ def generate_t0_video():
     return header("T0: video configuration") + test_block("_t_video_config", body)
 
 
+# T2 and T3: packets timed in counted loops ---------------------------------
+
+TIMING_FIELDS = ["vcnt", "hcnt", "vcnt2", "timer1"]
+TIMING_VALUES = [f"{s}_{f}" for s in ("body_a", "body_b", "over_a", "over_b")
+                 for f in TIMING_FIELDS]
+
+# Placeholders in packet text. The harness itself uses r1, r4-r10 and r12.
+REGS = {"{a}": "r20", "{b}": "r21", "{c}": "r22", "{d}": "r23", "{m}": "r19",
+        "{va}": "v6", "{vb}": "v7"}
+SCRATCH = 0x20100800  # data RAM the tests may load from and store to
+
+INIT = ["mv_s #1,r20", "mv_s #2,r21", "mv_s #3,r22", "mv_s #4,r23",
+        f"mv_s #${SCRATCH:08X},r19", f"mv_s #${SCRATCH:08X},r18",
+        "mv_s #$10000,r24", "mv_s #$20000,r25", "mv_s #$30000,r26", "mv_s #$40000,r27",
+        "mv_s #$10000,r28", "mv_s #$20000,r29", "mv_s #$30000,r30", "mv_s #$40000,r31",
+        "st_s #100000,rc0", "st_s #100000,rc1", "st_s #0,rx", "st_s #0,ry"]
+
+
+@dataclass
+class Form:
+    name: str
+    packets: list
+    repeat: int = 64
+    loops: int = 1024
+    mpes: tuple = (0, 1, 2)
+    observe: str = ""  # register to report after one untimed run (hazards)
+
+
+def load_forms(path):
+    """[[form]] tables as they are; each [[hazard]] becomes one form per
+    distance: producer, that many nops, consumer."""
+    with open(path, "rb") as f:
+        data = tomllib.load(f)
+    forms = []
+    for f in data.get("form", []):
+        forms.append(Form(f["name"], list(f["packets"]), f.get("repeat", 64),
+                          f.get("loops", 1024), tuple(f.get("mpes", (0, 1, 2)))))
+    for h in data.get("hazard", []):
+        for d in h["distances"]:
+            forms.append(Form(f"{h['name']}_d{d}",
+                              [h["producer"]] + ["nop"] * d + [h["consumer"]],
+                              h.get("repeat", 16), h.get("loops", 1024),
+                              tuple(h.get("mpes", (0, 1, 2))), h.get("observe", "")))
+    return forms
+
+
+def _packet(asm, text, next_label):
+    text = text.replace("{next}", next_label)
+    for key, reg in REGS.items():
+        text = text.replace(key, reg)
+    instrs = [i.strip() for i in text.split("|")]
+    if len(instrs) == 1:
+        asm(instrs[0])
+    else:
+        asm("{")
+        for i in instrs:
+            asm(i)
+        asm("}")
+
+
+def _timed_form(form):
+    def body(asm):
+        for line in INIT:
+            asm(line)
+        asm.short_stamp(0)
+        asm(f"mv_s #{form.loops},r12")
+        asm(f"{asm.entry}_body:")
+        for _ in range(form.repeat):
+            for packet in form.packets:
+                if "{next}" in packet:
+                    nxt = asm.label("n")
+                    _packet(asm, packet, nxt)
+                    asm(f"{nxt}:")
+                else:
+                    _packet(asm, packet, "")
+        asm("sub #1,r12")
+        asm(f"bra ne,{asm.entry}_body,nop")
+        asm.short_stamp(4)
+        # the overhead: the same loop with nothing in it
+        asm.short_stamp(8)
+        asm(f"mv_s #{form.loops},r12")
+        asm(f"{asm.entry}_over:")
+        asm("sub #1,r12")
+        asm(f"bra ne,{asm.entry}_over,nop")
+        asm.short_stamp(12)
+        if form.observe:
+            # One untimed run from fresh registers: does the consumer see the
+            # producer's result, or the value from before it?
+            for line in INIT:
+                asm(line)
+            for packet in form.packets:
+                _packet(asm, packet, "")
+            asm.store(REGS.get(form.observe, form.observe), len(TIMING_VALUES))
+    return body
+
+
+def generate_forms(forms, group):
+    """Assembly for every form, and one test definition per form and MPE."""
+    blocks, tests = [], []
+    for fi, form in enumerate(forms):
+        entry = f"_t{group}_{form.name}"
+        blocks.append(test_block(entry, _timed_form(form)))
+        for m in form.mpes:
+            tests.append({"id": fi * 4 + m, "name": f"{form.name}_mpe{m}", "group": group,
+                          "mpe": m, "entry": entry, "kind": "timing", "risk": group,
+                          "values": TIMING_VALUES + (["observed"] if form.observe else []),
+                          "params": {"repeat": form.repeat, "loops": form.loops,
+                                     "packets": len(form.packets)}})
+    title = {2: "T2: instruction timing", 3: "T3: hazards"}.get(group, f"T{group}")
+    return header(title) + "".join(blocks), tests
+
+
+def _toml_value(v):
+    if isinstance(v, str):
+        return '"' + v + '"'
+    if isinstance(v, list):
+        return "[" + ", ".join(_toml_value(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{ " + ", ".join(f"{k} = {_toml_value(x)}" for k, x in v.items()) + " }"
+    return str(v)
+
+
+def write_tests_toml(tests, path):
+    lines = ["# Generated by host/nuonprobe/gen_timing.py. Do not edit."]
+    for t in tests:
+        lines.append("\n[[test]]")
+        lines += [f"{k} = {_toml_value(v)}" for k, v in t.items()]
+    Path(path).write_text("\n".join(lines) + "\n")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="Generate the probe's timing tests")
+    p.add_argument("forms_dir", help="suite/forms")
     p.add_argument("out_dir")
     args = p.parse_args(argv)
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     (out / "t0_video.s").write_text(generate_t0_video())
     (out / "t1_timebase.s").write_text(generate_t1())
+    for name, group in (("t2_instructions", 2), ("t3_hazards", 3)):
+        asm, tests = generate_forms(load_forms(Path(args.forms_dir) / f"{name}.toml"), group)
+        (out / f"{name}.s").write_text(asm)
+        write_tests_toml(tests, out / f"{name}.toml")
 
 
 if __name__ == "__main__":

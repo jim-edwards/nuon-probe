@@ -1,0 +1,292 @@
+# T2: the cost of each instruction and packet form, timed in counted loops.
+# {a} {b} {c} {d} are scalar registers, {va} {vb} vectors, {m} points at
+# scratch data RAM, {next} is a label just after the packet. Instructions
+# separated by | share one packet. See host/nuonprobe/gen_timing.py.
+
+[[form]]
+name = "nop"
+packets = ["nop"]
+
+[[form]]
+name = "add_rr"
+packets = ["add {a},{b}"]
+
+[[form]]
+name = "add_imm5"
+packets = ["add #5,{b}"]
+
+[[form]]
+name = "sub_rr"
+packets = ["sub {a},{b}"]
+
+[[form]]
+name = "and_rr"
+packets = ["and {a},{b}"]
+
+[[form]]
+name = "or_rr"
+packets = ["or {a},{b}"]
+
+[[form]]
+name = "eor_rr"
+packets = ["eor {a},{b}"]
+
+[[form]]
+name = "cmp_rr"
+packets = ["cmp {a},{b}"]
+
+[[form]]
+name = "cmp_imm"
+packets = ["cmp #3,{b}"]
+
+[[form]]
+name = "btst"
+packets = ["btst #3,{b}"]
+
+[[form]]
+name = "asr"
+packets = ["asr #2,{b}"]
+
+[[form]]
+name = "lsr"
+packets = ["lsr #2,{b}"]
+
+[[form]]
+name = "lsl"
+packets = ["lsl #2,{b}"]
+
+[[form]]
+name = "asl"
+packets = ["asl #2,{b}"]
+
+[[form]]
+name = "rot"
+packets = ["rot #3,{b}"]
+
+[[form]]
+name = "neg"
+packets = ["neg {b}"]
+
+[[form]]
+name = "abs"
+packets = ["abs {b}"]
+
+[[form]]
+name = "not"
+packets = ["not {b}"]
+
+[[form]]
+name = "copy"
+packets = ["copy {a},{b}"]
+
+[[form]]
+name = "mv_s_rr"
+packets = ["mv_s {a},{b}"]
+
+[[form]]
+name = "mv_s_imm"
+packets = ["mv_s #5,{b}"]
+
+[[form]]
+name = "add_rrr"
+packets = ["add {a},{b},{c}"]
+
+[[form]]
+name = "bits"
+packets = ["bits #4,>>#0,{b}"]
+
+[[form]]
+name = "addwc"
+packets = ["addwc {a},{b}"]
+
+[[form]]
+name = "subwc"
+packets = ["subwc {a},{b}"]
+
+[[form]]
+name = "sat"
+packets = ["sat #16,{b}"]
+
+[[form]]
+name = "msb"
+packets = ["msb {a},{b}"]
+
+[[form]]
+name = "butt"
+packets = ["butt {a},{b},{c}"]
+
+[[form]]
+name = "addm"
+packets = ["addm {a},{b},{c}"]
+
+[[form]]
+name = "subm"
+packets = ["subm {a},{b},{c}"]
+
+[[form]]
+name = "ftst"
+packets = ["ftst {a},{b}"]
+
+[[form]]
+name = "add_imm32"
+packets = ["add #$12345678,{b}"]
+
+[[form]]
+name = "mv_s_imm32"
+packets = ["mv_s #$12345678,{b}"]
+
+[[form]]
+name = "mul"
+packets = ["mul {a},{b},>>#16,{b}"]
+
+[[form]]
+name = "mul_imm"
+packets = ["mul #3,{b},>>#0,{b}"]
+
+[[form]]
+name = "mul_sv"
+packets = ["mul_sv {va},{vb},>>#16,{vb}"]
+
+[[form]]
+name = "mul_p"
+packets = ["mul_p {va},{vb},>>#16,{vb}"]
+
+[[form]]
+name = "dotp"
+packets = ["dotp {va},{vb},>>#16,{c}"]
+
+[[form]]
+name = "add_sv"
+packets = ["add_sv {va},{vb}"]
+
+[[form]]
+name = "sub_sv"
+packets = ["sub_sv {va},{vb}"]
+
+[[form]]
+name = "ld_s"
+packets = ["ld_s ({m}),{b}"]
+
+[[form]]
+name = "st_s"
+packets = ["st_s {b},({m})"]
+
+[[form]]
+name = "ld_b"
+packets = ["ld_b ({m}),{b}"]
+
+[[form]]
+name = "ld_w"
+packets = ["ld_w ({m}),{b}"]
+
+[[form]]
+name = "ld_v"
+packets = ["ld_v ({m}),{vb}"]
+
+[[form]]
+name = "st_v"
+packets = ["st_v {va},({m})"]
+
+[[form]]
+name = "ld_sv"
+packets = ["ld_sv ({m}),{vb}"]
+
+[[form]]
+name = "st_sv"
+packets = ["st_sv {va},({m})"]
+
+[[form]]
+name = "ld_p"
+packets = ["ld_p ({m}),{vb}"]
+
+[[form]]
+name = "st_p"
+packets = ["st_p {va},({m})"]
+
+[[form]]
+name = "mv_v"
+packets = ["mv_v {va},{vb}"]
+
+[[form]]
+name = "ld_s_ctl"
+packets = ["ld_s rc0,{b}"]
+
+[[form]]
+name = "st_s_ctl"
+packets = ["st_s {a},rx"]
+
+[[form]]
+name = "dec_rc0"
+packets = ["dec rc0"]
+
+[[form]]
+name = "dec_rc1"
+packets = ["dec rc1"]
+
+[[form]]
+name = "addr_imm"
+packets = ["addr #1,rx"]
+
+[[form]]
+name = "addr_reg"
+packets = ["addr {a},ry"]
+
+[[form]]
+name = "modulo"
+packets = ["modulo rx"]
+
+[[form]]
+name = "range"
+packets = ["range rx"]
+
+[[form]]
+name = "alu_mem"
+packets = ["add {a},{b}|ld_s ({m}),{c}"]
+
+[[form]]
+name = "alu_mul"
+packets = ["add {a},{b}|mul {a},{d},>>#16,{d}"]
+
+[[form]]
+name = "alu_mul_mem"
+packets = ["add {a},{b}|mul {a},{d},>>#16,{d}|ld_s ({m}),{c}"]
+
+[[form]]
+name = "alu_rcu"
+packets = ["add {a},{b}|dec rc0"]
+
+[[form]]
+name = "alu_rcu2"
+packets = ["add {a},{b}|dec rc0|dec rc1"]
+
+[[form]]
+name = "alu_store"
+packets = ["add {a},{b}|st_s {c},({m})"]
+
+[[form]]
+name = "vec_alu"
+packets = ["mul_sv {va},{vb},>>#16,{vb}|add {a},{b}"]
+
+[[form]]
+name = "all_units"
+packets = ["add {a},{b}|mul {a},{d},>>#16,{d}|ld_s ({m}),{c}|addr #1,rx|dec rc0|dec rc1"]
+
+[[form]]
+name = "bra_taken_nop"
+packets = ["bra ne,{next},nop"]
+
+[[form]]
+name = "bra_untaken_nop"
+packets = ["bra eq,{next},nop"]
+
+[[form]]
+name = "bra_always_nop"
+packets = ["bra {next},nop"]
+
+[[form]]
+name = "bra_delay_slots"
+packets = ["bra {next}", "add {a},{b}", "add {a},{c}"]
+
+[[form]]
+name = "bra_untaken_slots"
+packets = ["bra eq,{next}", "add {a},{b}", "add {a},{c}"]

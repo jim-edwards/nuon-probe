@@ -17,8 +17,8 @@ def build(frames, suite):
         if f.type == RUN_HEADER and len(f.payload) >= 4:
             r["disc_version"], r["boot_nonce"], r["suite_hash"], r["sample_rate"] = f.payload[:4]
             r["suite_matches"] = f.payload[2] == suite["hash"]
-        elif f.type == RESULT and len(f.payload) >= 2:
-            full_id, status, values = f.payload[0], f.payload[1], f.payload[2:]
+        elif f.type == RESULT and len(f.payload) >= 3:
+            full_id, status, elapsed, values = f.payload[0], f.payload[1], f.payload[2], f.payload[3:]
             test = by_id.get(full_id)
             if test:
                 name, names = test["name"], test["values"]
@@ -27,6 +27,7 @@ def build(frames, suite):
             names = names + [f"v{i}" for i in range(len(names), len(values))]
             r["tests"][name] = {"id": full_id,
                                 "status": STATUS.get(status, f"status_{status}"),
+                                "elapsed_us": elapsed,
                                 "values": dict(zip(names, values)),
                                 "derived": _derive(test, dict(zip(names, values)))}
         elif f.type == RUN_END and len(f.payload) >= 2:
@@ -35,10 +36,14 @@ def build(frames, suite):
 
 
 def _derive(test, values):
-    derive = DERIVERS.get(test.get("entry")) if test else None
-    if derive is None or len(values) < len(test["values"]):
+    if not test or len(values) < len(test["values"]):
         return {}
-    return derive(values)
+    if test.get("entry") == "_t_timebase":
+        return derive_t1(values)
+    params = test.get("params", {})
+    if test.get("kind") == "timing" and "repeat" in params:
+        return derive_timing(values, params["repeat"], params["loops"], params["packets"])
+    return {}
 
 
 def save(r, run_dir):
@@ -85,4 +90,21 @@ def derive_t1(values, hlen=NTSC_HLEN, vlen=NTSC_VLEN):
             "vdg_ticks_per_timer1_us": per_us}
 
 
-DERIVERS = {"_t_timebase": derive_t1}
+
+def derive_timing(values, repeat, loops, packets):
+    """Cycles per packet group from a T2/T3 test: the body loop minus the
+    empty loop, over repeat * loops groups. The video counter gives 54 MHz
+    cycles; timer1 (microseconds) is a coarser check."""
+    groups = repeat * loops
+    body = _vdg_delta(values, "body_a", "body_b", NTSC_HLEN, NTSC_VLEN)
+    over = _vdg_delta(values, "over_a", "over_b", NTSC_HLEN, NTSC_VLEN)
+    out = {"cycles_per_group": None, "cycles_per_packet": None, "cycles_per_group_timer": None}
+    if body is not None and over is not None:
+        group = (body - over) / groups
+        out["cycles_per_group"] = round(group, 2)
+        out["cycles_per_packet"] = round(group / packets, 2)
+    t = [values[f"{s}_timer1"] for s in ("body_a", "body_b", "over_a", "over_b")]
+    if NO_REPLY not in t:
+        us = (t[0] - t[1]) - (t[2] - t[3])
+        out["cycles_per_group_timer"] = round(us * 54 / groups, 2)
+    return out

@@ -90,9 +90,13 @@ class Suite:
         return zlib.crc32(text.encode())
 
 
-def load_suite(directory):
+def load_suite(directory, extra=()):
+    """Tests from directory/*.toml, plus generated ones from the extra dirs."""
     tests, ids, names = [], set(), set()
-    for path in sorted(Path(directory).glob("*.toml")):
+    paths = sorted(Path(directory).glob("*.toml"))
+    for d in extra:
+        paths += sorted(Path(d).glob("*.toml"))
+    for path in paths:
         with open(path, "rb") as f:
             data = tomllib.load(f)
         for raw in data.get("test", []):
@@ -152,8 +156,9 @@ def main(argv=None):
     p.add_argument("table_s")
     p.add_argument("suite_json")
     p.add_argument("--nuance", action="store_true", help="include nuance_only tests")
+    p.add_argument("--extra", action="append", default=[], help="directory of generated tests")
     args = p.parse_args(argv)
-    suite = load_suite(args.suite_dir)
+    suite = load_suite(args.suite_dir, args.extra)
     generate_table(suite, args.table_s, args.nuance)
     generate_json(suite, args.suite_json, args.nuance)
 

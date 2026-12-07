@@ -1,0 +1,151 @@
+# Copyright (c) 2026 Jim Edwards. BSD-3-Clause, see LICENSE.
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from nuonprobe.gen_timing import (TIMING_VALUES, generate_forms, load_forms)
+from nuonprobe.results import derive_timing
+
+ROOT = Path(__file__).resolve().parents[2]
+SDK = Path(os.environ.get("NUON_SDK", Path.home() / "nuance-playtest" / "sdk" / "nuon-sdk"))
+LLAMA = SDK / "vmlabs" / "bin" / "linux" / "llama"
+HLEN, VLEN = 3432, 525
+
+SAMPLE = """
+[[form]]
+name = "add_rr"
+packets = ["add {a},{b}"]
+
+[[form]]
+name = "add_ld"
+packets = ["add {a},{b}|ld_s ({m}),{c}"]
+mpes = [1]
+
+[[form]]
+name = "bra_taken"
+packets = ["bra ne,{next},nop"]
+
+[[hazard]]
+name = "alu_alu"
+producer = "add {a},{b}"
+consumer = "add {b},{c}"
+distances = [0, 2]
+"""
+
+
+def forms():
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "f.toml"
+        p.write_text(SAMPLE)
+        return load_forms(p)
+
+
+def assemble(text):
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / "g.s"
+        src.write_text(text)
+        env = dict(os.environ, VMLABS=str(SDK / "vmlabs"))
+        return subprocess.run([str(LLAMA), "-fcoff", "-nologo", "-c", "-I",
+                               str(ROOT / "probe" / "asm"), "-o", str(Path(d) / "g.o"),
+                               str(src)], capture_output=True, text=True, env=env)
+
+
+class GenTimingTest(unittest.TestCase):
+    def test_hazards_expand_by_distance(self):
+        names = [f.name for f in forms()]
+        self.assertEqual(names, ["add_rr", "add_ld", "bra_taken", "alu_alu_d0", "alu_alu_d2"])
+        d2 = forms()[4]
+        self.assertEqual(d2.packets, ["add {a},{b}", "nop", "nop", "add {b},{c}"])
+
+    def test_one_test_per_mpe(self):
+        _, tests = generate_forms(forms(), group=2)
+        by_form = {}
+        for t in tests:
+            by_form.setdefault(t["entry"], []).append(t["mpe"])
+        self.assertEqual(by_form["_t2_add_rr"], [0, 1, 2])
+        self.assertEqual(by_form["_t2_add_ld"], [1])
+        self.assertEqual(len({t["id"] for t in tests}), len(tests))
+        self.assertEqual(tests[0]["values"], TIMING_VALUES)
+
+    def test_overhead_variant_is_empty_loop(self):
+        asm, _ = generate_forms(forms()[:1], group=2)
+        body = asm.split("_t2_add_rr:")[1]
+        loops = body.split("bra ne,")
+        # the second counted loop holds no packets: sub straight after its label
+        self.assertIn("_over", body)
+        over = body.split("_over")[1].split("\n")
+        self.assertEqual(over[1].strip(), "sub #1,r12")
+
+    @unittest.skipUnless(LLAMA.exists(), "VM Labs SDK not found")
+    def test_generated_source_assembles(self):
+        asm, _ = generate_forms(forms(), group=2)
+        proc = assemble(asm)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    @unittest.skipUnless(LLAMA.exists(), "VM Labs SDK not found")
+    def test_suite_forms_assemble(self):
+        for name, group in (("t2_instructions.toml", 2), ("t3_hazards.toml", 3)):
+            asm, tests = generate_forms(load_forms(ROOT / "suite" / "forms" / name), group)
+            proc = assemble(asm)
+            self.assertEqual(proc.returncode, 0, name + "\n" + proc.stdout + proc.stderr)
+            self.assertGreater(len(tests), 10)
+
+
+def stamp(cycles, us):
+    line, h = divmod(cycles, HLEN)
+    v = line % VLEN
+    return [v, h, v, 50000 - us]
+
+
+class DeriveTimingTest(unittest.TestCase):
+    def values(self, cpp, packets=1, repeat=64, loops=1024, loop_cost=3):
+        body = loops * (repeat * packets * cpp + loop_cost)
+        over = loops * loop_cost
+        flat = stamp(1000, 0) + stamp(1000 + body, body // 54) \
+            + stamp(500000, 0) + stamp(500000 + over, over // 54)
+        return dict(zip(TIMING_VALUES, flat))
+
+    def test_one_cycle(self):
+        d = derive_timing(self.values(1), repeat=64, loops=1024, packets=1)
+        self.assertEqual(d["cycles_per_packet"], 1.00)
+
+    def test_three_cycles_over_two_packets(self):
+        d = derive_timing(self.values(3, packets=2), repeat=64, loops=1024, packets=2)
+        self.assertEqual(d["cycles_per_group"], 6.00)
+        self.assertEqual(d["cycles_per_packet"], 3.00)
+
+
+class HazardObserveTest(unittest.TestCase):
+    def test_hazard_reports_observed_register(self):
+        text = SAMPLE.replace('distances = [0, 2]', 'distances = [0, 2]\nobserve = "{c}"')
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "f.toml"
+            p.write_text(text)
+            asm, tests = generate_forms(load_forms(p), group=3)
+        hazard = [t for t in tests if t["entry"] == "_t3_alu_alu_d2"][0]
+        self.assertEqual(hazard["values"][-1], "observed")
+        block = asm.split("_t3_alu_alu_d2:")[1].split("test_done")[0]
+        self.assertTrue(block.rstrip().endswith("st_s r22,(r1)"))
+
+
+@unittest.skipUnless(LLAMA.exists(), "VM Labs SDK not found")
+class BlobSizeTest(unittest.TestCase):
+    def test_every_mpe_test_fits_instruction_ram(self):
+        cof = ROOT / "build" / "probe.cof"
+        if not cof.exists():
+            self.skipTest("build/probe.cof missing: run make disc")
+        env = dict(os.environ, VMLABS=str(SDK / "vmlabs"))
+        out = subprocess.run([str(SDK / "vmlabs" / "bin" / "linux" / "vmnm"), str(cof)],
+                             capture_output=True, text=True, env=env, check=True).stdout
+        syms = {}
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) == 3 and parts[1] == "T":
+                syms[parts[2]] = int(parts[0], 16)
+        sizes = {name: syms[name + "_end"] - addr for name, addr in syms.items()
+                 if name + "_end" in syms}
+        self.assertGreater(len(sizes), 50)
+        too_big = {n: s for n, s in sizes.items() if s > 4096}
+        self.assertEqual(too_big, {})

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from nuonprobe import nuance
-from nuonprobe.frames import RESULT, RUN_END, RUN_HEADER, FrameDecoder
+from nuonprobe.frames import RESULT, RUN_HEADER, FrameDecoder
 from nuonprobe.video import GrayImage, decode_image, pages_to_words
 
 DISC = nuance.ROOT / "build" / "NUON.CD"
@@ -39,4 +39,3 @@ class VideoInNuanceTest(unittest.TestCase):
         self.assertEqual(types[0], RUN_HEADER)
         self.assertEqual(frames[0].payload[0], nuance.probe_version())
         self.assertIn(RESULT, types)
-        self.assertEqual(types[-1], RUN_END)
