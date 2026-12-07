@@ -24,6 +24,12 @@ typedef struct {
 
 #define MPE_SELF 0xFF
 
+/* kind indices, as in host/nuonprobe/suite.py */
+#define KIND_DUMP 3
+
+/* The id of the test being run, for tests that send their own frames. */
+extern u32 current_test_id;
+
 /* RESULT status codes */
 #define ST_OK      0
 #define ST_FAULT   1
@@ -37,5 +43,8 @@ void mpe_setup(void);
    and the time it took in microseconds, as the BIOS clock tells it. */
 int mpe_run_test(const suite_entry *t, u32 *values, int max_values, u32 timeout_us,
                  u32 *elapsed_us);
+
+/* Send bytes of data as DUMP_CHUNK frames for test id; returns their CRC. */
+u32 mpe_emit_dump(u32 id, const u32 *data, u32 bytes);
 
 #endif

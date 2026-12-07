@@ -4,7 +4,9 @@
 import json
 from pathlib import Path
 
-from .frames import RESULT, RUN_END, RUN_HEADER
+import struct
+
+from .frames import DUMP_CHUNK, RESULT, RUN_END, RUN_HEADER
 
 STATUS = {0: "ok", 1: "fault", 2: "skipped", 3: "timeout"}
 
@@ -33,7 +35,49 @@ def build(frames, suite):
         elif f.type == RUN_END and len(f.payload) >= 2:
             r["run_end"] = {"sent": f.payload[0], "skipped": f.payload[1]}
     r["summary"] = summarize_cache(r["tests"])
+    r["dumps"] = {name: {k: v for k, v in d.items() if k != "data"}
+                  for name, d in _collect_dumps(frames, suite).items()}
     return r
+
+
+def _collect_dumps(frames, suite):
+    """DUMP_CHUNK frames by test: the bytes (gaps zero-filled) and the
+    covered byte ranges."""
+    names = {t["full_id"]: t["name"] for t in suite["tests"]}
+    chunks = {}
+    for f in frames:
+        if f.type == DUMP_CHUNK and len(f.payload) >= 2:
+            full_id, offset, words = f.payload[0], f.payload[1], f.payload[2:]
+            data = struct.pack(f">{len(words)}I", *words)
+            chunks.setdefault(full_id, {})[offset] = data
+    out = {}
+    for full_id, parts in chunks.items():
+        name = names.get(full_id, f"unknown_{full_id:08x}")
+        end = max(o + len(d) for o, d in parts.items())
+        buf = bytearray(end)
+        ranges = []
+        for o in sorted(parts):
+            d = parts[o]
+            buf[o:o + len(d)] = d
+            if ranges and ranges[-1][1] >= o:
+                ranges[-1][1] = max(ranges[-1][1], o + len(d))
+            else:
+                ranges.append([o, o + len(d)])
+        out[name] = {"bytes": end, "covered": ranges, "data": bytes(buf)}
+    return out
+
+
+def reassemble_dumps(frames, suite, run_dir):
+    """Write dumps/<test>.bin under run_dir; return their coverage."""
+    out = {}
+    dump_dir = Path(run_dir) / "dumps"
+    for name, d in _collect_dumps(frames, suite).items():
+        dump_dir.mkdir(parents=True, exist_ok=True)
+        path = dump_dir / f"{name}.bin"
+        path.write_bytes(d["data"])
+        out[name] = {"file": str(path.relative_to(run_dir)), "bytes": d["bytes"],
+                     "covered": d["covered"]}
+    return out
 
 
 def _derive(test, values):

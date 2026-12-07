@@ -30,8 +30,17 @@
 /* Give a partner this long to reach its loop before the test starts. */
 #define PARTNER_START_US 2000
 
+/* Dump tests copy into a buffer in system RAM, described to them by a
+   parameter block in their data RAM: {buffer, size}. */
+#define DUMP_PARAMS   0x20100F00
+#define DUMP_BUF_SIZE 0x200000
+#define CHUNK_WORDS   (FRAME_MAX_PAYLOAD - 2)
+
 static int owned[4];
 static u32 zeros[DTRAM_SIZE / 4];
+static u32 *dump_buf;
+static u32 dump_params[4] __attribute__((aligned(128)));
+u32 current_test_id;
 
 /* DMA lands in these, then their cache lines are invalidated. The CPU never
    writes them, so no dirty line can be lost or written back over the data.
@@ -46,6 +55,30 @@ void mpe_setup(void)
     _MediaShutdownMPE();
     for (n = 0; n < 3; n++)
         owned[n] = _MPEAllocSpecific(n) == n;
+
+    dump_buf = _MemAlloc(DUMP_BUF_SIZE, 256, kMemSysRam);
+    dump_params[0] = (u32)dump_buf;
+    dump_params[1] = dump_buf ? DUMP_BUF_SIZE : 0;
+    /* MPELoad copies these by DMA, so they must be in memory, not the cache */
+    _DCacheSyncRegion(dump_params, dump_params + 4);
+    if (dump_buf)
+        _DCacheSyncRegion(dump_buf, dump_buf + DUMP_BUF_SIZE / 4);
+}
+
+u32 mpe_emit_dump(u32 id, const u32 *data, u32 bytes)
+{
+    static u32 frame[2 + CHUNK_WORDS];
+    u32 off, i, n, words = bytes / 4;
+
+    for (off = 0; off < words; off += CHUNK_WORDS) {
+        n = words - off < CHUNK_WORDS ? words - off : CHUNK_WORDS;
+        frame[0] = id;
+        frame[1] = off * 4;
+        for (i = 0; i < n; i++)
+            frame[2 + i] = data[off + i];
+        out_frame(FT_DUMP_CHUNK, frame, 2 + n);
+    }
+    return frame_crc32(0, data, words);
 }
 
 /* Stop an MPE and leave its interrupts off, whatever the last test did. */
@@ -61,6 +94,7 @@ static void start(int m, u32 entry, u32 end)
 {
     quiet(m);
     _MPELoad(m, (void *)DTRAM_BASE, zeros, DTRAM_SIZE);
+    _MPELoad(m, (void *)DUMP_PARAMS, dump_params, sizeof dump_params);
     _MPELoad(m, (void *)IRAM_BASE, (void *)entry, end - entry);
     _MPERun(m, (void *)IRAM_BASE);
 }
@@ -83,12 +117,37 @@ static u32 now_us(void)
 static int run_on_mpe(const suite_entry *t, u32 *values, int max_values, u32 timeout_us,
                       u32 *elapsed_us);
 
+/* After a dump test, however it ended: send what it copied. */
+static void finish_dump(const suite_entry *t, u32 *values)
+{
+    u32 bytes;
+
+    CopyFromMPE(t->mpe, values_buf, (void *)DTRAM_BASE, 4);
+    _DCacheInvalidateRegion(values_buf, values_buf + 32);
+    bytes = values_buf[0] & ~3UL;
+    if (!dump_buf || bytes > DUMP_BUF_SIZE)
+        bytes = 0;
+    if (bytes)
+        _DCacheInvalidateRegion(dump_buf, dump_buf + bytes / 4);
+    values[0] = bytes;
+    values[1] = mpe_emit_dump(t->id, dump_buf, bytes);
+}
+
 int mpe_run_test(const suite_entry *t, u32 *values, int max_values, u32 timeout_us,
                  u32 *elapsed_us)
 {
     int p = t->partner_mpe, status;
     u32 t0;
 
+    current_test_id = t->id;
+    if (t->kind == KIND_DUMP && t->mpe != MPE_SELF) {
+        if (!dump_buf)
+            return ST_SKIPPED;
+        status = run_on_mpe(t, values, max_values, timeout_us, elapsed_us);
+        if (status != ST_SKIPPED)
+            finish_dump(t, values);
+        return status;
+    }
     if (p == MPE_SELF)
         return run_on_mpe(t, values, max_values, timeout_us, elapsed_us);
     *elapsed_us = 0;

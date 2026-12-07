@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Jim Edwards. BSD-3-Clause, see LICENSE.
+import json
 import unittest
 
 from nuonprobe import nuance
@@ -23,8 +24,11 @@ class RunnerInNuanceTest(unittest.TestCase):
         self.assertEqual(self.r["run_end"]["sent"], len(tests))
 
     def test_every_test_reports(self):
+        suite = json.loads((BUILD / "suite.json").read_text())
+        expected_faults = {t["name"] for t in suite["tests"] if t["expect_fault"]}
         statuses = {name: t["status"] for name, t in self.r["tests"].items()}
-        bad = {n: s for n, s in statuses.items() if s != "ok" and n != "hang_mpe1"}
+        bad = {n: s for n, s in statuses.items()
+               if s != "ok" and n != "hang_mpe1" and n not in expected_faults}
         self.assertEqual(bad, {})
         self.assertGreater(len(statuses), 300)
 

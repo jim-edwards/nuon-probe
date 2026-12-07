@@ -125,7 +125,8 @@ static void run_suite(void)
             status = ST_SKIPPED;
         } else {
             status = mpe_run_test(t, result + 3, MAX_VALUES, t->timeout_us, &elapsed);
-            if (status == ST_OK)
+            /* a dump reports how far it got even when it failed */
+            if (status == ST_OK || (t->kind == KIND_DUMP && status != ST_SKIPPED))
                 n = t->nvalues < MAX_VALUES ? t->nvalues : MAX_VALUES;
         }
         if (status == ST_SKIPPED)

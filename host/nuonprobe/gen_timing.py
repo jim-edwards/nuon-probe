@@ -521,7 +521,122 @@ def generate_t8():
     return header("T8: results and flags") + "".join(blocks), tests
 
 
+# T9: dumps ------------------------------------------------------------------
+
+DUMP_CHUNK_BYTES = 256
+DUMP_PARAMS = 0x20100F00  # the runner leaves {buffer, size} here
+DUMP_STAGE = 0x20100400
+DUMP_READ_CMD, DUMP_WRITE_CMD = 0x20100300, 0x20100340
+
+# (name, base, bytes, how it is read, MPEs). "ld" loads word by word;
+# "dma_main"/"dma_other" read with linear DMA on that bus.
+DUMP_REGIONS = [
+    ("irom_ld", 0x20200000, 0x10000, "ld", (0, 1, 2)),
+    ("dtrom_ld", 0x20000000, 0x10000, "ld", (0, 1, 2)),
+    ("dtags_ld", 0x20400000, 0x2000, "ld", (0,)),
+    ("itags_ld", 0x20480000, 0x2000, "ld", (0,)),
+    # Control registers, skipping commxmit/commrecv: reading commrecv's last
+    # word clears the receive flag.
+    ("ctlreg_lo", 0x20500000, 0x800, "ld", (1,)),
+    ("ctlreg_hi", 0x20500900, 0x700, "ld", (1,)),
+    ("irom_dma_mpe2", 0x21200000, 0x10000, "dma_main", (1,)),
+    ("flash", 0xF0000000, 0x200000, "dma_other", (1,)),
+    ("sram0", 0x90000000, 0x10000, "dma_other", (1,)),
+]
+DUMP_BUFFER_BYTES = max(r[2] for r in DUMP_REGIONS)
+
+
+def _dma_wait(asm, ctl):
+    pend, act = asm.label("pend"), asm.label("act")
+    for line in (f"{pend}:", f"ld_s {ctl},r13", "nop", "btst #4,r13", f"bra ne,{pend},nop"):
+        asm(line)
+    return act
+
+
+def _dump_test(base, size, method, fail_after=0):
+    """Copy a region 256 bytes at a time into data RAM, then with Other Bus
+    DMA into the runner's buffer, counting bytes done at RESULTS."""
+    def body(asm):
+        rd_flags = (DUMP_CHUNK_BYTES // 4) << 16 | DMA_READ
+        wr_flags = (DUMP_CHUNK_BYTES // 4) << 16
+        for line in (f"mv_s #${DUMP_PARAMS:08X},r1", "ld_s (r1),r18", "nop",
+                     f"mv_s #${base:08X},r19", "mv_s #0,r11",
+                     f"mv_s #{size // DUMP_CHUNK_BYTES},r12",
+                     f"mv_s #${DUMP_WRITE_CMD:08X},r17",
+                     f"mv_s #${wr_flags:08X},r13", "st_s r13,(r17)",
+                     f"mv_s #${DUMP_WRITE_CMD + 8:08X},r16", f"mv_s #${DUMP_STAGE:08X},r13",
+                     "st_s r13,(r16)",
+                     f"mv_s #${DUMP_READ_CMD:08X},r16", f"mv_s #${rd_flags:08X},r13",
+                     "st_s r13,(r16)",
+                     f"mv_s #${DUMP_READ_CMD + 8:08X},r16", f"mv_s #${DUMP_STAGE:08X},r13",
+                     "st_s r13,(r16)"):
+            asm(line)
+        top = asm.label("chunk")
+        asm(f"{top}:")
+        if method == "ld":
+            word = asm.label("word")
+            for line in (f"mv_s #${DUMP_STAGE:08X},r15", f"mv_s #{DUMP_CHUNK_BYTES // 4},r14",
+                         f"{word}:", "ld_s (r19),r13", "nop", "st_s r13,(r15)", "add #4,r19",
+                         "add #4,r15", "sub #1,r14", f"bra ne,{word},nop"):
+                asm(line)
+        else:
+            ctl, ptr = ("mdmactl", "mdmacptr") if method == "dma_main" else ("odmactl", "odmacptr")
+            asm(f"mv_s #${DUMP_READ_CMD + 4:08X},r16")
+            asm("st_s r19,(r16)")
+            _dma_wait(asm, ctl)
+            asm(f"mv_s #${DUMP_READ_CMD:08X},r15")
+            asm(f"st_s r15,{ptr}")
+            act = asm.label("act")
+            for line in (f"{act}:", f"ld_s {ctl},r13", "nop", "and #$F,r13", f"bra ne,{act},nop",
+                         f"add #{DUMP_CHUNK_BYTES},r19"):
+                asm(line)
+        asm(f"mv_s #${DUMP_WRITE_CMD + 4:08X},r16")
+        asm("st_s r18,(r16)")
+        _dma_wait(asm, "odmactl")
+        asm("st_s r17,odmacptr")
+        act = asm.label("act")
+        for line in (f"{act}:", "ld_s odmactl,r13", "nop", "and #$F,r13", f"bra ne,{act},nop",
+                     f"add #{DUMP_CHUNK_BYTES},r18", f"add #{DUMP_CHUNK_BYTES},r11"):
+            asm(line)
+        asm.store("r11", 0)
+        if fail_after:
+            # Emulator-only: stop as a fault would, without the done marker.
+            asm(f"cmp #{fail_after * DUMP_CHUNK_BYTES},r11")
+            ok = asm.label("go")
+            asm(f"bra ne,{ok},nop")
+            asm("halt")
+            asm("nop")
+            asm("nop")
+            asm(f"{ok}:")
+        asm("sub #1,r12")
+        asm(f"bra ne,{top},nop")
+    return body
+
+
+def generate_t9(cap=None):
+    """cap limits each region's size: the emulator streams audio far slower
+    than the player, so its build dumps less."""
+    blocks, tests = [], []
+    regions = DUMP_REGIONS + [("fault_after_2", 0x20100000, 0x800, "ld", (1,))]
+    for i, (name, base, size, method, mpes) in enumerate(regions):
+        size = min(size, cap) if cap else size
+        entry = f"_t9_{name}"
+        fail = 2 if name == "fault_after_2" else 0
+        blocks.append(test_block(entry, _dump_test(base, size, method, fail)))
+        for m in mpes:
+            t = {"id": 16 + i * 4 + m, "name": f"{name}_mpe{m}", "group": 9, "mpe": m,
+                 "entry": entry, "kind": "dump", "risk": 9, "values": ["bytes", "crc"],
+                 "params": {"base": base, "size": size, "method": method},
+                 "timeout_us": 10_000_000}
+            if fail:
+                t.update(nuance_only=True, expect_fault=True)
+            tests.append(t)
+    return header("T9: dumps") + "".join(blocks), tests
+
+
 def _toml_value(v):
+    if isinstance(v, bool):
+        return "true" if v else "false"
     if isinstance(v, str):
         return '"' + v + '"'
     if isinstance(v, list):
@@ -543,6 +658,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description="Generate the probe's timing tests")
     p.add_argument("forms_dir", help="suite/forms")
     p.add_argument("out_dir")
+    p.add_argument("--nuance", action="store_true", help="the emulator build: smaller dumps")
     args = p.parse_args(argv)
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -554,7 +670,8 @@ def main(argv=None):
         (out / f"{name}.s").write_text(asm)
         write_tests_toml(tests, out / f"{name}.toml")
     for name, gen in (("t6_comm", generate_t6), ("t7_irq", generate_t7),
-                      ("t8_functional", generate_t8)):
+                      ("t8_functional", generate_t8),
+                      ("t9_dumps", lambda: generate_t9(0x1000 if args.nuance else None))):
         asm, tests = gen()
         (out / f"{name}.s").write_text(asm)
         write_tests_toml(tests, out / f"{name}.toml")

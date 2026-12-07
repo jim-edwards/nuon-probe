@@ -58,7 +58,7 @@ def run_shots(cof, frames, every, out_dir, timeout=300):
     return sorted(out_dir.glob("frame_*.png"))
 
 
-def full_run(frames=9000, timeout=900):
+def full_run(frames=14000, timeout=1200):
     """The Nuance build's whole suite, decoded to results. The audio is kept
     next to the disc and reused until the disc is rebuilt, so several test
     files can share one two-minute run."""

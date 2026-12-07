@@ -1,0 +1,87 @@
+# Copyright (c) 2026 Jim Edwards. BSD-3-Clause, see LICENSE.
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from nuonprobe import nuance
+from nuonprobe.frames import DUMP_CHUNK, Frame
+from nuonprobe.gen_timing import generate_t9
+from nuonprobe.results import reassemble_dumps
+
+ROOT = Path(__file__).resolve().parents[2]
+SDK = Path(os.environ.get("NUON_SDK", Path.home() / "nuance-playtest" / "sdk" / "nuon-sdk"))
+LLAMA = SDK / "vmlabs" / "bin" / "linux" / "llama"
+SUITE = {"hash": 0, "tests": [{"full_id": 0x09000001, "name": "irom_ld_mpe1",
+                               "values": ["bytes", "crc"], "kind": "dump"}]}
+
+
+def chunk(offset, words):
+    return Frame(0, DUMP_CHUNK, 0, [0x09000001, offset] + words, 0)
+
+
+class ReassembleTest(unittest.TestCase):
+    def test_reassembly_with_gaps(self):
+        frames = [chunk(8, [3, 4]), chunk(0, [1, 2]), chunk(24, [7, 8])]
+        with tempfile.TemporaryDirectory() as d:
+            dumps = reassemble_dumps(frames, SUITE, d)
+            data = (Path(d) / "dumps" / "irom_ld_mpe1.bin").read_bytes()
+        self.assertEqual(data[:16], bytes.fromhex("00000001000000020000000300000004"))
+        self.assertEqual(data[16:24], bytes(8))
+        self.assertEqual(dumps["irom_ld_mpe1"]["covered"], [[0, 16], [24, 32]])
+        self.assertEqual(dumps["irom_ld_mpe1"]["bytes"], 32)
+
+
+class GenerateTest(unittest.TestCase):
+    def test_regions_and_methods(self):
+        _, tests = generate_t9()
+        names = {t["name"] for t in tests}
+        for n in ("irom_ld_mpe0", "irom_ld_mpe1", "irom_ld_mpe2", "irom_dma_mpe2_mpe1",
+                  "dtrom_ld_mpe1", "dtags_ld_mpe0", "itags_ld_mpe0", "ctlreg_lo_mpe1",
+                  "ctlreg_hi_mpe1", "flash_mpe1", "sram0_mpe1"):
+            self.assertIn(n, names)
+        for t in tests:
+            self.assertEqual(t["kind"], "dump")
+            self.assertEqual(t["values"], ["bytes", "crc"])
+            self.assertEqual(t["risk"], 9)
+
+    def test_control_registers_skip_the_comm_bus_buffers(self):
+        _, tests = generate_t9()
+        lo = [t for t in tests if t["name"] == "ctlreg_lo_mpe1"][0]["params"]
+        hi = [t for t in tests if t["name"] == "ctlreg_hi_mpe1"][0]["params"]
+        self.assertLessEqual(lo["base"] + lo["size"], 0x20500800)
+        self.assertGreaterEqual(hi["base"], 0x20500900)
+
+    @unittest.skipUnless(LLAMA.exists(), "VM Labs SDK not found")
+    def test_generated_source_assembles(self):
+        asm, _ = generate_t9()
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "g.s"
+            src.write_text(asm)
+            env = dict(os.environ, VMLABS=str(SDK / "vmlabs"))
+            proc = subprocess.run([str(LLAMA), "-fcoff", "-nologo", "-c", "-I",
+                                   str(ROOT / "probe" / "asm"), "-o", str(Path(d) / "g.o"),
+                                   str(src)], capture_output=True, text=True, env=env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+
+@unittest.skipUnless(nuance.runner_available(), "Nuance libretro runner not built")
+class DumpsInNuanceTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not (ROOT / "build" / "nuance" / "NUON.CD").exists():
+            raise unittest.SkipTest("build/nuance/NUON.CD missing: run make disc")
+        cls.r = nuance.full_run()
+
+    def test_fault_is_recorded(self):
+        t = self.r["tests"]["fault_after_2_mpe1"]
+        self.assertEqual(t["status"], "fault")
+        self.assertEqual(t["values"]["bytes"], 512)
+        self.assertIn("run_end", self.r)
+
+    def test_bios_tables_dumped_whole(self):
+        t = self.r["tests"]["bios_tables"]
+        self.assertEqual(t["status"], "ok")
+        self.assertEqual(t["values"]["bytes"], 0x10000)
+        self.assertEqual(self.r["dumps"]["bios_tables"]["covered"], [[0, 0x10000]])

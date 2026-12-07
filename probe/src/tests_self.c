@@ -6,6 +6,7 @@
 #include <nuon/bios.h>
 #include <nuon/mpe.h>
 #include "frame.h"
+#include "mpe.h"
 #include "tests_self.h"
 
 #define REG(a) (*(volatile u32 *)(a))
@@ -68,4 +69,31 @@ void t_self_bios_memory(u32 *values)
     values[1] = frame_crc32(0, (const u32 *)BIOS_RAM, BIOS_RAM_SIZE / 4);
     for (i = 0; i < 64; i++)
         values[2 + i] = tables[i];
+}
+
+
+/* The emulator streams audio far slower than the player, so its build
+   dumps less. */
+#ifdef PROBE_NUANCE
+#define SELF_DUMP_CAP 0x10000
+#else
+#define SELF_DUMP_CAP 0x100000
+#endif
+
+static void dump_self(u32 *values, u32 base, u32 size)
+{
+    if (size > SELF_DUMP_CAP)
+        size = SELF_DUMP_CAP;
+    values[0] = size;
+    values[1] = mpe_emit_dump(current_test_id, (const u32 *)base, size);
+}
+
+void t_self_dump_bios_tables(u32 *values)
+{
+    dump_self(values, BIOS_TABLES, BIOS_TABLES_SIZE);
+}
+
+void t_self_dump_bios_ram(u32 *values)
+{
+    dump_self(values, BIOS_RAM, BIOS_RAM_SIZE);
 }
