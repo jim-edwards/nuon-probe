@@ -16,8 +16,9 @@ boot can drive the skip list itself, so no other controller is needed.
 ## Wire protocol
 
 The player is the bus master and clocks every transfer. The monitor sets
-the bus clock's half-period to 27 system clocks (1 MHz). SET_CLOCK changes
-it.
+the bus clock's half-period to 270 system clocks (100 kHz), the low end of
+the 100-200 kHz that NUON controllers are known to run at. SET_CLOCK
+changes it; the clock the BIOS had set is logged when the monitor starts.
 
 - **Host to player.** The monitor sends the command word `0x4E504F4C`
   ("NPOL"). The adapter answers with the next 32-bit word from the host, or

@@ -37,7 +37,9 @@
 #define STAT_RXOVER (1UL << 15) /* sticky; writing a one clears it */
 
 #define POLL_CMD          0x4E504F4C /* "NPOL" */
-#define HALF_PERIOD       27         /* 54 MHz / 54 = a 1 MHz bus clock */
+/* 54 MHz / 540 = a 100 kHz bus clock, the low end of the rate controllers
+   are known to run at. SET_CLOCK changes it. */
+#define HALF_PERIOD       270
 #define IO_TIMEOUT_US     2000
 #define IDLE_POLL_US      100000
 
@@ -107,13 +109,15 @@ static int wait_rx(u32 *st)
 
 /* Every transfer the player starts gets a response, null or not, and each
    response has to be read out of RData or the next one is lost. */
+static u32 half_period = HALF_PERIOD;
+
 static int port_poll(u32 *word)
 {
     u32 st = 0, stale;
 
     if (io_read(CTRL_STAT1, &st) && (st & STAT_RXFULL))
         io_read(CTRL_RDATA1, &stale);
-    io_write(CTRL_STAT1, HALF_PERIOD | STAT_RXOVER);
+    io_write(CTRL_STAT1, half_period | STAT_RXOVER);
     io_write(CTRL_CMD1, POLL_CMD);
     if (!wait_rx(&st))
         return 0;
@@ -247,8 +251,10 @@ static void handle(int cmd, const u32 *p, int n)
         }
         break;
     case CMD_SET_CLOCK:
-        if (argc >= 1)
-            io_write(CTRL_STAT1, a[0] & 0xFFF);
+        if (argc >= 1 && (a[0] & 0xFFF)) {
+            half_period = a[0] & 0xFFF;
+            io_write(CTRL_STAT1, half_period | STAT_RXOVER);
+        }
         break;
     case CMD_JUMP:
         if (argc >= 1) {
@@ -301,13 +307,14 @@ void monitor_run(void)
        right down so it stays off the wire. This also takes over the port
        configuration shared with port 2. */
     _ControllerPollRate(1023);
-    io_write(CTRL_STAT1, HALF_PERIOD | STAT_RXOVER);
-    /* Say whether the IO block answered at all: the first run shows it. */
+    /* Say whether the IO block answered at all, and what clock the BIOS
+       set (the low 12 bits): the first run shows both. */
     if (io_read(CTRL_STAT1, &st))
         msprintf(line, "monitor: ctrlStat1 %08lx", (long)st);
     else
         msprintf(line, "monitor: the IO block did not answer");
     out_log(line);
+    io_write(CTRL_STAT1, half_period | STAT_RXOVER);
     for (;;) {
         out_pump();
         if (!linked && now_us() - last < IDLE_POLL_US)
