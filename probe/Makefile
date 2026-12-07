@@ -1,0 +1,49 @@
+# Copyright (c) 2026 Jim Edwards. BSD-3-Clause, see LICENSE.
+#
+# Builds the probe disc with the VM Labs SDK. Outputs go to ../build.
+
+SDK ?= $(HOME)/nuance-playtest/sdk/nuon-sdk
+
+export NUONSDK := $(SDK)
+export VMLABS := $(SDK)/vmlabs
+export VMBLESSDIR := $(SDK)/bless
+export VMHOSTARCH := i386
+export BUILDHOST := LINUX
+export PATH := $(PATH):$(SDK)/bin/linux:$(VMLABS)/bin/linux
+
+include $(VMLABS)/util/nuon_build_tools.mk
+
+B := ../build
+O := $(B)/obj
+
+# NUON.CD may not exceed 4.5 MB.
+NUON_CD_LIMIT := 4718592
+
+CFLAGS = -O2 -g -mreopt -Wall
+LIBS = -lmml2d -lmutil
+
+OBJ := $(O)/main.o
+
+.PHONY: all
+all: $(B)/NUON.CD
+
+$(B)/NUON.CD: $(B)/cd_app.cof
+	cd $(B) && rm -f NUON.CD && CreateNuonCD
+	@size=$$(stat -c %s $@); \
+	if [ $$size -gt $(NUON_CD_LIMIT) ]; then \
+		echo "NUON.CD is $$size bytes, over the $(NUON_CD_LIMIT) byte limit"; \
+		rm -f $@; exit 1; \
+	fi
+
+$(B)/cd_app.cof: $(B)/probe.cof
+	vmstrip -F -o $(B)/probe.stripped.cof $<
+	coffpack -o $@ $(B)/probe.stripped.cof
+
+$(B)/probe.cof: $(OBJ)
+	$(CC) -o $@ $(OBJ) $(LIBS)
+
+$(O)/%.o: src/%.c | $(O)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(O):
+	mkdir -p $@
