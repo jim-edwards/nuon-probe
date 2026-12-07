@@ -31,3 +31,63 @@ risk = 1
 values = []
 timeout_us = 200000
 nuance_only = true
+
+[[test]]
+id = 3
+name = "config_mpe0"
+group = 0
+mpe = 0
+entry = "_t_config"
+kind = "identity"
+risk = 0
+values = ["configa", "configb", "mpectl", "excepsrc", "intsrc", "inten1", "intctl", "dcachectl", "icachectl"]
+
+[[test]]
+id = 4
+name = "config_mpe1"
+group = 0
+mpe = 1
+entry = "_t_config"
+kind = "identity"
+risk = 0
+values = ["configa", "configb", "mpectl", "excepsrc", "intsrc", "inten1", "intctl", "dcachectl", "icachectl"]
+
+[[test]]
+id = 5
+name = "config_mpe2"
+group = 0
+mpe = 2
+entry = "_t_config"
+kind = "identity"
+risk = 0
+values = ["configa", "configb", "mpectl", "excepsrc", "intsrc", "inten1", "intctl", "dcachectl", "icachectl"]
+
+[[test]]
+id = 6
+name = "boot_state"
+group = 0
+mpe = "self"
+entry = "_t_self_boot_state"
+kind = "identity"
+risk = 0
+values = ["configa", "configb", "intsrc", "inten1", "intctl", "dcachectl", "icachectl", "mpes_total", "mpes_free", "status_mpe0", "status_mpe1", "status_mpe2", "status_mpe3"]
+
+[[test]]
+id = 7
+name = "bios_memory"
+group = 0
+mpe = "self"
+entry = "_t_self_bios_memory"
+kind = "identity"
+risk = 0
+values = ["crc_tables_64k", "crc_bios_ram_640k", "table_w0", "table_w1", "table_w2", "table_w3", "table_w4", "table_w5", "table_w6", "table_w7", "table_w8", "table_w9", "table_w10", "table_w11", "table_w12", "table_w13", "table_w14", "table_w15", "table_w16", "table_w17", "table_w18", "table_w19", "table_w20", "table_w21", "table_w22", "table_w23", "table_w24", "table_w25", "table_w26", "table_w27", "table_w28", "table_w29", "table_w30", "table_w31", "table_w32", "table_w33", "table_w34", "table_w35", "table_w36", "table_w37", "table_w38", "table_w39", "table_w40", "table_w41", "table_w42", "table_w43", "table_w44", "table_w45", "table_w46", "table_w47", "table_w48", "table_w49", "table_w50", "table_w51", "table_w52", "table_w53", "table_w54", "table_w55", "table_w56", "table_w57", "table_w58", "table_w59", "table_w60", "table_w61", "table_w62", "table_w63"]
+
+[[test]]
+id = 8
+name = "video_config"
+group = 0
+mpe = 1
+entry = "_t_video_config"
+kind = "identity"
+risk = 1
+values = ["vid_hlen", "vid_vlen", "vid_blen", "vid_aline", "vid_alen"]

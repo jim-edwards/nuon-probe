@@ -1,0 +1,31 @@
+# T1: timebase. Which clocks can be read, at what cost, and at what rate.
+
+[[test]]
+id = 0
+name = "timebase_mpe0"
+group = 1
+mpe = 0
+entry = "_t_timebase"
+kind = "timing"
+risk = 1
+values = ["a_vcnt", "a_hcnt", "a_vcnt2", "a_timerpre", "a_timer0", "a_timer1", "a_timer2", "b_vcnt", "b_hcnt", "b_vcnt2", "b_timerpre", "b_timer0", "b_timer1", "b_timer2", "c_vcnt", "c_hcnt", "c_vcnt2", "c_timerpre", "c_timer0", "c_timer1", "c_timer2", "d_vcnt", "d_hcnt", "d_vcnt2", "d_timerpre", "d_timer0", "d_timer1", "d_timer2"]
+
+[[test]]
+id = 1
+name = "timebase_mpe1"
+group = 1
+mpe = 1
+entry = "_t_timebase"
+kind = "timing"
+risk = 1
+values = ["a_vcnt", "a_hcnt", "a_vcnt2", "a_timerpre", "a_timer0", "a_timer1", "a_timer2", "b_vcnt", "b_hcnt", "b_vcnt2", "b_timerpre", "b_timer0", "b_timer1", "b_timer2", "c_vcnt", "c_hcnt", "c_vcnt2", "c_timerpre", "c_timer0", "c_timer1", "c_timer2", "d_vcnt", "d_hcnt", "d_vcnt2", "d_timerpre", "d_timer0", "d_timer1", "d_timer2"]
+
+[[test]]
+id = 2
+name = "timebase_mpe2"
+group = 1
+mpe = 2
+entry = "_t_timebase"
+kind = "timing"
+risk = 1
+values = ["a_vcnt", "a_hcnt", "a_vcnt2", "a_timerpre", "a_timer0", "a_timer1", "a_timer2", "b_vcnt", "b_hcnt", "b_vcnt2", "b_timerpre", "b_timer0", "b_timer1", "b_timer2", "c_vcnt", "c_hcnt", "c_vcnt2", "c_timerpre", "c_timer0", "c_timer1", "c_timer2", "d_vcnt", "d_hcnt", "d_vcnt2", "d_timerpre", "d_timer0", "d_timer1", "d_timer2"]

@@ -14,6 +14,7 @@
 #include "mpe.h"
 #include "out_audio.h"
 #include "screen.h"
+#include "tests_self.h"
 
 #define MAX_TESTS  4096
 #define MAX_VALUES 1000
@@ -144,6 +145,7 @@ int main(void)
 {
     char line[SPRINTF_MAX];
 
+    capture_boot_state();
     screen_init();
     msprintf(line, "nuon probe %ld.%ld", (long)(PROBE_VERSION >> 16),
              (long)(PROBE_VERSION & 0xFFFF));
