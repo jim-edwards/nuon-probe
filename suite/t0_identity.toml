@@ -1,0 +1,21 @@
+# T0: identity. Placeholder tests until the runner exists.
+
+[[test]]
+id = 0
+name = "constants_mpe1"
+group = 0
+mpe = 1
+entry = "_t_constants"
+kind = "identity"
+risk = 0
+values = ["a", "b"]
+
+[[test]]
+id = 1
+name = "constants_self"
+group = 0
+mpe = "self"
+entry = "_t_self_constants"
+kind = "identity"
+risk = 0
+values = ["a", "b"]

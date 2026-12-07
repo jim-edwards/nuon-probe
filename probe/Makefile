@@ -22,7 +22,11 @@ NUON_CD_LIMIT := 4718592
 CFLAGS = -O2 -g -mreopt -Wall
 LIBS = -lmml2d -lmutil
 
-OBJ := $(O)/main.o $(O)/frame.o $(O)/out_audio.o $(O)/audio_isr.o $(O)/screen.o
+PYTHON ?= python3
+
+OBJ := $(O)/main.o $(O)/frame.o $(O)/out_audio.o $(O)/audio_isr.o $(O)/screen.o \
+	$(O)/tests_self.o $(O)/suite_table.o \
+	$(patsubst asm/%.s,$(O)/%.o,$(wildcard asm/*.s))
 
 .PHONY: all
 all: $(B)/NUON.CD
@@ -46,6 +50,15 @@ $(O)/%.o: src/%.c src/*.h | $(O)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(O)/%.o: src/%.s | $(O)
+	$(AS) -o $@ $<
+
+$(O)/%.o: asm/%.s asm/*.i | $(O)
+	$(AS) -o $@ $<
+
+$(B)/suite_table.s $(B)/suite.json: ../suite/*.toml ../host/nuonprobe/suite.py | $(O)
+	cd .. && PYTHONPATH=host $(PYTHON) -m nuonprobe.suite suite build/suite_table.s build/suite.json
+
+$(O)/suite_table.o: $(B)/suite_table.s | $(O)
 	$(AS) -o $@ $<
 
 $(O):
