@@ -47,3 +47,12 @@ def run_shot(cof, frames, png_out, timeout=300):
                        check=True, capture_output=True)
         shutil.copy(Path(out) / f"frame_{frames:06d}.png", png_out)
     return png_out
+
+
+def run_shots(cof, frames, every, out_dir, timeout=300):
+    """Run the disc in nuance-cli, saving the screen every few frames."""
+    out_dir = Path(out_dir)
+    subprocess.run([str(CLI), "--frames", str(frames), "--shot-every", str(every),
+                    "--out", str(out_dir), "--timeout", str(timeout), str(cof)],
+                   check=True, capture_output=True)
+    return sorted(out_dir.glob("frame_*.png"))
