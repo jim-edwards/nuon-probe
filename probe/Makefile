@@ -33,7 +33,7 @@ GEN := t0_video t1_timebase t2_instructions t3_hazards t4_memory t5_dma \
 	t6_comm t7_irq t8_functional t9_dumps
 
 OBJ := $(O)/main.o $(O)/frame.o $(O)/out_audio.o $(O)/audio_isr.o $(O)/screen.o \
-	$(O)/tests_self.o $(O)/mpe.o $(O)/suite_table.o \
+	$(O)/tests_self.o $(O)/mpe.o $(O)/monitor.o $(O)/suite_table.o \
 	$(patsubst asm/%.s,$(O)/%.o,$(wildcard asm/*.s)) \
 	$(patsubst %,$(O)/gen_%.o,$(GEN))
 

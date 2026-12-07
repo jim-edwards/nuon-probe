@@ -38,3 +38,10 @@ class BuildTest(unittest.TestCase):
     def test_suite_mismatch_flagged(self):
         r = results.build([frame(0, RUN_HEADER, [0x10000, 5, 78, 48000])], SUITE)
         self.assertFalse(r["suite_matches"])
+
+
+class LogTest(unittest.TestCase):
+    def test_log_text_unpacked(self):
+        words = [0x6D6F6E69, 0x746F723A, 0x20776169, 0x74696E67]  # "monitor: waiting"
+        r = results.build([frame(0, 0x12, words)], SUITE)
+        self.assertEqual(r["log"], ["monitor: waiting"])

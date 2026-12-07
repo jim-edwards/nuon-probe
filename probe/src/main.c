@@ -11,6 +11,7 @@
 #include <nuon/video.h>
 #include "version.h"
 #include "frame.h"
+#include "monitor.h"
 #include "mpe.h"
 #include "out_audio.h"
 #include "screen.h"
@@ -73,16 +74,19 @@ static void show_skip_entry(int i)
     screen_status(line, 3);
 }
 
-/* Holding START during the first two seconds opens the skip list. */
-static void skip_menu(void)
+/* In the first two seconds, START opens the skip list and the NUON button goes
+   straight to the monitor. Returns 1 for the monitor. */
+static int skip_menu(void)
 {
     unsigned prev, now;
     int i, cursor = 0;
 
-    for (i = 0; i < 120 && !(buttons() & JOY_START); i++)
+    for (i = 0; i < 120 && !(buttons() & (JOY_START | CTRLR_BUTTON_NUON)); i++)
         next_field();
+    if (buttons() & CTRLR_BUTTON_NUON)
+        return 1;
     if (!(buttons() & JOY_START) || suite_count == 0)
-        return;
+        return 0;
 
     screen_status("skip list: up/down move, a toggles, start runs", 2);
     while (buttons() & JOY_START)
@@ -105,6 +109,7 @@ static void skip_menu(void)
         prev = now;
     }
     screen_status("", 3);
+    return 0;
 }
 
 static void run_suite(void)
@@ -113,7 +118,6 @@ static void run_suite(void)
     u32 i, sent = 0, skipped = 0, end[2];
     u32 count = suite_count < MAX_TESTS ? suite_count : MAX_TESTS;
 
-    mpe_setup();
     for (i = 0; i < count; i++) {
         const suite_entry *t = &suite_table[i];
         int status, n = 0;
@@ -147,6 +151,7 @@ static void run_suite(void)
 int main(void)
 {
     char line[SPRINTF_MAX];
+    int monitor_first;
 
     capture_boot_state();
     screen_init();
@@ -163,10 +168,10 @@ int main(void)
     screen_status(line, 1);
     send_run_header();
 
-    skip_menu();
-    run_suite();
-
-    for (;;)
-        out_pump();
+    monitor_first = skip_menu();
+    mpe_setup();
+    if (!monitor_first)
+        run_suite();
+    monitor_run();
     return 0;
 }

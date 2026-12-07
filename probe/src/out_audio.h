@@ -20,6 +20,9 @@ void out_frame(int type, const u32 *payload, int n);
 /* Refill played halves of the DMA buffer. Call often. */
 void out_pump(void);
 
+/* A LOG frame: ASCII, packed big-endian. */
+void out_log(const char *text);
+
 /* Also show dump chunks on screen (slow). */
 void out_set_video_dumps(int on);
 

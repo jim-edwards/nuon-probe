@@ -32,6 +32,9 @@ class RunnerInNuanceTest(unittest.TestCase):
         self.assertEqual(bad, {})
         self.assertGreater(len(statuses), 300)
 
+    def test_monitor_waits_after_the_suite(self):
+        self.assertIn("monitor: waiting", self.r["log"])
+
     def test_hang_leaves_earlier_results(self):
         tests = self.r["tests"]
         self.assertEqual(tests["hang_mpe1"]["status"], "timeout")

@@ -96,6 +96,19 @@ void out_frame(int type, const u32 *payload, int n)
     }
 }
 
+void out_log(const char *text)
+{
+    u32 words[64];
+    int i, n = 0;
+
+    for (i = 0; i < 64; i++)
+        words[i] = 0;
+    for (i = 0; text[i] && i < 255; i++)
+        words[i / 4] |= (u32)(unsigned char)text[i] << (24 - 8 * (i % 4));
+    n = (i + 3) / 4;
+    out_frame(FT_LOG, words, n);
+}
+
 void out_set_video_dumps(int on)
 {
     video_dumps = on;

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import struct
 
-from .frames import DUMP_CHUNK, RESULT, RUN_END, RUN_HEADER
+from .frames import DUMP_CHUNK, LOG, RESULT, RUN_END, RUN_HEADER
 
 STATUS = {0: "ok", 1: "fault", 2: "skipped", 3: "timeout"}
 
@@ -14,7 +14,7 @@ STATUS = {0: "ok", 1: "fault", 2: "skipped", 3: "timeout"}
 def build(frames, suite):
     """frames: decoded Frames from one run; suite: the loaded suite.json."""
     by_id = {t["full_id"]: t for t in suite["tests"]}
-    r = {"player": "DVD-N501", "chip": "Aries 2 (MMP-L3C)", "tests": {}}
+    r = {"player": "DVD-N501", "chip": "Aries 2 (MMP-L3C)", "tests": {}, "log": []}
     for f in frames:
         if f.type == RUN_HEADER and len(f.payload) >= 4:
             r["disc_version"], r["boot_nonce"], r["suite_hash"], r["sample_rate"] = f.payload[:4]
@@ -32,6 +32,9 @@ def build(frames, suite):
                                 "elapsed_us": elapsed,
                                 "values": dict(zip(names, values)),
                                 "derived": _derive(test, dict(zip(names, values)))}
+        elif f.type == LOG:
+            text = struct.pack(f">{len(f.payload)}I", *f.payload)
+            r["log"].append(text.rstrip(b"\0").decode("ascii", "replace"))
         elif f.type == RUN_END and len(f.payload) >= 2:
             r["run_end"] = {"sent": f.payload[0], "skipped": f.payload[1]}
     r["summary"] = summarize_cache(r["tests"])
