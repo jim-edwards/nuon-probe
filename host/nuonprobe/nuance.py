@@ -1,0 +1,49 @@
+# Copyright (c) 2026 Jim Edwards. BSD-3-Clause, see LICENSE.
+"""Running the probe in the Nuance emulator, as a stand-in for the player."""
+
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+NUANCE_DIR = Path(os.environ.get("NUANCE_DIR", Path.home() / "NuanceResurrection"))
+CLI = NUANCE_DIR / "build-testing" / "nuance-cli"
+RUNNER = NUANCE_DIR / "build-port" / "nuance-libretro-runner"
+CORE = NUANCE_DIR / "build-port-libretro" / "nuance_libretro.so"
+
+
+def runner_available():
+    return RUNNER.exists() and CORE.exists()
+
+
+def cli_available():
+    return CLI.exists()
+
+
+def probe_version():
+    text = (ROOT / "probe" / "src" / "version.h").read_text()
+    return int(re.search(r"#define PROBE_VERSION (0x[0-9A-Fa-f]+)", text).group(1), 16)
+
+
+def run_audio(cof, frames, wav_out, timeout=300):
+    """Run the disc in the libretro core and save its audio."""
+    wav_out = Path(wav_out)
+    with tempfile.TemporaryDirectory() as shots:
+        subprocess.run([str(RUNNER), "--frames", str(frames), "--wav", str(wav_out),
+                        "--out", shots, "--timeout", str(timeout), str(CORE), str(cof)],
+                       check=True, capture_output=True)
+    return wav_out
+
+
+def run_shot(cof, frames, png_out, timeout=300):
+    """Run the disc in nuance-cli and save the screen at the given frame."""
+    png_out = Path(png_out)
+    with tempfile.TemporaryDirectory() as out:
+        subprocess.run([str(CLI), "--frames", str(frames), "--shot-every", str(frames),
+                        "--out", out, "--timeout", str(timeout), str(cof)],
+                       check=True, capture_output=True)
+        shutil.copy(Path(out) / f"frame_{frames:06d}.png", png_out)
+    return png_out

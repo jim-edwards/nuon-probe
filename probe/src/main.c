@@ -8,6 +8,10 @@
 #include <nuon/mutil.h>
 #include <nuon/bios.h>
 #include <nuon/mml2d.h>
+#include <nuon/time.h>
+#include "version.h"
+#include "frame.h"
+#include "out_audio.h"
 
 #define SCREEN_W 720
 #define SCREEN_H 480
@@ -16,6 +20,8 @@
 #define COL_BLACK 0x10808000
 #define COL_WHITE 0xEB808000
 #define COL_GREY  0x60808000
+
+#define SUITE_HASH 0
 
 static mmlSysResources sys_res;
 static mmlGC gc;
@@ -39,6 +45,30 @@ static void test_card(void)
         }
 }
 
+static u32 boot_nonce(void)
+{
+    long secs = 0, usecs = 0;
+
+    _TimeElapsed(&secs, &usecs);
+    return (u32)secs * 1000000UL + (u32)usecs;
+}
+
+static void send_run_header(void)
+{
+    static u32 pattern[CHANNEL_PATTERN_WORDS];
+    u32 header[4];
+    int i;
+
+    frame_channel_pattern(pattern);
+    for (i = 0; i < 3; i++)
+        out_frame(FT_CHANNEL_TEST, pattern, CHANNEL_PATTERN_WORDS);
+    header[0] = PROBE_VERSION;
+    header[1] = boot_nonce();
+    header[2] = SUITE_HASH;
+    header[3] = out_rate();
+    out_frame(FT_RUN_HEADER, header, 4);
+}
+
 int main(void)
 {
     mmlPowerUpGraphics(&sys_res);
@@ -48,7 +78,12 @@ int main(void)
     mmlSimpleVideoSetup(&screen, &sys_res, eTwoTapVideoFilter);
     DebugWS(screen.dmaFlags, screen.memP, 32, 32, COL_WHITE, "NUON probe");
 
+    if (out_init() < 0)
+        DebugWS(screen.dmaFlags, screen.memP, 32, 48, COL_WHITE, "audio: out of memory");
+    else
+        send_run_header();
+
     for (;;)
-        ;
+        out_pump();
     return 0;
 }

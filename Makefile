@@ -20,7 +20,7 @@ check:
 smoke: disc
 	mkdir -p build/smoke
 	$(NUANCE_DIR)/build-testing/nuance-cli --frames 300 --shot-every 300 \
-		--out build/smoke --timeout 120 build/probe.cof
+		--out build/smoke --timeout 120 build/NUON.CD
 
 clean:
 	rm -rf build
