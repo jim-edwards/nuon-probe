@@ -12,6 +12,8 @@
 #include <nuon/bios.h>
 #include <nuon/cache.h>
 #include <nuon/comm.h>
+#include <nuon/joystick.h>
+#include <nuon/msprintf.h>
 #include <nuon/mpe.h>
 #include <nuon/mutil.h>
 #include <nuon/time.h>
@@ -32,6 +34,7 @@
 #define STAT_TXFULL (1UL << 31)
 #define STAT_RXFULL (1UL << 30)
 #define STAT_RXNULL (1UL << 29)
+#define STAT_RXOVER (1UL << 15) /* sticky; writing a one clears it */
 
 #define POLL_CMD          0x4E504F4C /* "NPOL" */
 #define HALF_PERIOD       27         /* 54 MHz / 54 = a 1 MHz bus clock */
@@ -79,7 +82,10 @@ static int io_read(u32 reg, u32 *value)
     _CommSend(COMM_MISCIO, pkt);
     t0 = now_us();
     while (now_us() - t0 < IO_TIMEOUT_US) {
-        if (_CommRecvInfoQuery(&info, pkt) == COMM_MISCIO) {
+        /* only the IO-read reply for this register: status 0 in bits 1-0,
+           the register in bits 31-16 (not forwarded controller data) */
+        if (_CommRecvInfoQuery(&info, pkt) == COMM_MISCIO && (pkt[0] & 3) == 0 &&
+            ((u32)pkt[0] >> 16) == reg) {
             *value = pkt[1];
             return 1;
         }
@@ -87,30 +93,46 @@ static int io_read(u32 reg, u32 *value)
     return 0;
 }
 
+/* Wait for the port's receive buffer to fill; 0 on timeout. */
+static int wait_rx(u32 *st)
+{
+    u32 t0 = now_us();
+
+    do {
+        if (!io_read(CTRL_STAT1, st))
+            return 0;
+    } while (!(*st & STAT_RXFULL) && now_us() - t0 < IO_TIMEOUT_US);
+    return (*st & STAT_RXFULL) != 0;
+}
+
+/* Every transfer the player starts gets a response, null or not, and each
+   response has to be read out of RData or the next one is lost. */
 static int port_poll(u32 *word)
 {
-    u32 st = 0, t0;
+    u32 st = 0, stale;
 
+    if (io_read(CTRL_STAT1, &st) && (st & STAT_RXFULL))
+        io_read(CTRL_RDATA1, &stale);
+    io_write(CTRL_STAT1, HALF_PERIOD | STAT_RXOVER);
     io_write(CTRL_CMD1, POLL_CMD);
-    t0 = now_us();
-    do {
-        if (!io_read(CTRL_STAT1, &st))
-            return 0;
-    } while (!(st & STAT_RXFULL) && now_us() - t0 < IO_TIMEOUT_US);
-    if (!(st & STAT_RXFULL) || (st & STAT_RXNULL))
+    if (!wait_rx(&st))
         return 0;
-    return io_read(CTRL_RDATA1, word);
+    if (!io_read(CTRL_RDATA1, word))
+        return 0;
+    return !(st & STAT_RXNULL);
 }
 
 static int port_send(u32 word)
 {
-    u32 st = STAT_TXFULL, t0 = now_us();
+    u32 st = STAT_TXFULL, t0 = now_us(), response;
 
     while (st & STAT_TXFULL) {
         if (!io_read(CTRL_STAT1, &st) || now_us() - t0 > IO_TIMEOUT_US)
             return 0;
     }
     io_write(CTRL_SDATA1, word);
+    if (wait_rx(&st))
+        io_read(CTRL_RDATA1, &response);
     return 1;
 }
 
@@ -269,18 +291,30 @@ static void feed(u32 w)
 
 void monitor_run(void)
 {
-    u32 w, last = 0;
+    char line[SPRINTF_MAX];
+    u32 w, last = 0, st;
     int linked = 0;
 
     screen_status("monitor: waiting on controller port 1", 3);
     out_log("monitor: waiting");
-    io_write(CTRL_STAT1, HALF_PERIOD);
+    /* The BIOS polls the controllers every millisecond by default; slow it
+       right down so it stays off the wire. This also takes over the port
+       configuration shared with port 2. */
+    _ControllerPollRate(1023);
+    io_write(CTRL_STAT1, HALF_PERIOD | STAT_RXOVER);
+    /* Say whether the IO block answered at all: the first run shows it. */
+    if (io_read(CTRL_STAT1, &st))
+        msprintf(line, "monitor: ctrlStat1 %08lx", (long)st);
+    else
+        msprintf(line, "monitor: the IO block did not answer");
+    out_log(line);
     for (;;) {
         out_pump();
         if (!linked && now_us() - last < IDLE_POLL_US)
             continue;
         last = now_us();
         while (monitor_wire.poll(&w)) {
+            out_pump();
             if (!linked) {
                 linked = 1;
                 screen_status("monitor: linked", 3);

@@ -51,9 +51,16 @@ static void send_run_header(void)
     out_frame(FT_RUN_HEADER, header, 4);
 }
 
+/* Any controller: port 1 is _Controller[1-4], port 2 is [5-8]. */
 static unsigned buttons(void)
 {
-    return _Controller ? _Controller[1].buttons : 0;
+    unsigned b = 0;
+    int i;
+
+    if (_Controller)
+        for (i = 1; i <= 8; i++)
+            b |= _Controller[i].buttons;
+    return b;
 }
 
 /* Wait one video field, keeping the output going. */
@@ -88,7 +95,7 @@ static int skip_menu(void)
     if (!(buttons() & JOY_START) || suite_count == 0)
         return 0;
 
-    screen_status("skip list: up/down move, a toggles, start runs", 2);
+    screen_status("skip: up/down 1, left/right 50, a this one, b this and after, start", 2);
     while (buttons() & JOY_START)
         next_field();
     show_skip_entry(cursor);
@@ -98,12 +105,22 @@ static int skip_menu(void)
         now = buttons();
         if ((now & ~prev) & JOY_START)
             break;
-        if ((now & ~prev) & JOY_UP && cursor > 0)
-            cursor--;
-        if ((now & ~prev) & JOY_DOWN && cursor < (int)suite_count - 1)
-            cursor++;
+        if ((now & ~prev) & JOY_UP)
+            cursor = cursor > 0 ? cursor - 1 : (int)suite_count - 1;
+        if ((now & ~prev) & JOY_DOWN)
+            cursor = cursor < (int)suite_count - 1 ? cursor + 1 : 0;
+        if ((now & ~prev) & JOY_LEFT)
+            cursor = cursor >= 50 ? cursor - 50 : 0;
+        if ((now & ~prev) & JOY_RIGHT)
+            cursor = cursor + 50 < (int)suite_count ? cursor + 50 : (int)suite_count - 1;
         if ((now & ~prev) & JOY_A)
             skip[cursor] = !skip[cursor];
+        if ((now & ~prev) & JOY_B) {
+            int j, on = !skip[cursor];
+
+            for (j = cursor; j < (int)suite_count && j < MAX_TESTS; j++)
+                skip[j] = on;
+        }
         if (now != prev)
             show_skip_entry(cursor);
         prev = now;
@@ -128,6 +145,9 @@ static void run_suite(void)
         if (skip[i]) {
             status = ST_SKIPPED;
         } else {
+            /* the riskier groups could hang the player: get earlier results out */
+            if (t->kind == KIND_DUMP || (t->id >> 24) >= 5)
+                out_flush();
             status = mpe_run_test(t, result + 3, MAX_VALUES, t->timeout_us, &elapsed);
             /* a dump reports how far it got even when it failed */
             if (status == ST_OK || (t->kind == KIND_DUMP && status != ST_SKIPPED))

@@ -23,6 +23,8 @@
 #define DONE_ADDR  (DTRAM_BASE + DTRAM_SIZE - 4)
 #define DONE_MAGIC 0x444F4E45
 #define EXCEPSRC   0x20500010
+#define EXCEPCLR   0x20500020
+#define COMMRECV3  0x2050081C /* reading it clears the receive buffer */
 #define INTCLR     0x205000E0
 #define INTCTL     0x205000F0
 #define INTEN1     0x20500100
@@ -42,11 +44,17 @@ static u32 *dump_buf;
 static u32 dump_params[4] __attribute__((aligned(128)));
 u32 current_test_id;
 
-/* DMA lands in these, then their cache lines are invalidated. The CPU never
-   writes them, so no dirty line can be lost or written back over the data.
+/* The runner reads a test MPE's data RAM with CopyFromMPE, a remote DMA.
+   Remote DMA on the Other Bus into an MPE that is using its own Other Bus
+   interface makes the Other Bus unusable, and many tests use it; so these
+   buffers are in SDRAM, which puts the copies on the Main Bus. The CPU never
+   writes them, so invalidating their cache lines loses nothing.
    128 bytes is the largest cache line. */
-static u32 done_buf[32] __attribute__((aligned(128)));
-static u32 values_buf[DTRAM_SIZE / 4] __attribute__((aligned(128)));
+static u32 *done_buf;
+static u32 *values_buf;
+
+/* Poll a running test this often, so the polling barely disturbs it. */
+#define POLL_INTERVAL_US 1000
 
 void mpe_setup(void)
 {
@@ -56,6 +64,8 @@ void mpe_setup(void)
     for (n = 0; n < 3; n++)
         owned[n] = _MPEAllocSpecific(n) == n;
 
+    done_buf = _MemAlloc(128, 128, kMemSDRAM);
+    values_buf = _MemAlloc(DTRAM_SIZE + 128, 128, kMemSDRAM);
     dump_buf = _MemAlloc(DUMP_BUF_SIZE, 256, kMemSysRam);
     dump_params[0] = (u32)dump_buf;
     dump_params[1] = dump_buf ? DUMP_BUF_SIZE : 0;
@@ -81,13 +91,18 @@ u32 mpe_emit_dump(u32 id, const u32 *data, u32 bytes)
     return frame_crc32(0, data, words);
 }
 
-/* Stop an MPE and leave its interrupts off, whatever the last test did. */
+/* Stop an MPE and leave it clean, whatever the last test did: interrupts
+   off, no exception pending (a test's final halt sets one), no packet
+   waiting in its receive buffer. */
 static void quiet(int m)
 {
     _MPEStop(m);
     _MPEWriteRegister(m, (void *)INTEN1, 0);
     _MPEWriteRegister(m, (void *)INTCLR, 0xFFFFFFFF);
-    _MPEWriteRegister(m, (void *)INTCTL, 0x88); /* both software masks set */
+    _MPEWriteRegister(m, (void *)INTCTL, 0x88); /* set both software masks, */
+    _MPEWriteRegister(m, (void *)INTCTL, 0x11); /* then clear the hardware ones */
+    _MPEWriteRegister(m, (void *)EXCEPCLR, 0x1FFF);
+    _MPEReadRegister(m, (void *)COMMRECV3);
 }
 
 static void start(int m, u32 entry, u32 end)
@@ -140,6 +155,9 @@ int mpe_run_test(const suite_entry *t, u32 *values, int max_values, u32 timeout_
     u32 t0;
 
     current_test_id = t->id;
+    *elapsed_us = 0;
+    if (t->mpe != MPE_SELF && (!done_buf || !values_buf))
+        return ST_SKIPPED;
     if (t->kind == KIND_DUMP && t->mpe != MPE_SELF) {
         if (!dump_buf)
             return ST_SKIPPED;
@@ -188,6 +206,10 @@ static int run_on_mpe(const suite_entry *t, u32 *values, int max_values, u32 tim
     t0 = now_us();
     started = _TimeElapsed(0, 0);
     while (read_done(m) != DONE_MAGIC) {
+        u32 waited = now_us();
+
+        while (now_us() - waited < POLL_INTERVAL_US)
+            out_pump();
         if (_TimeElapsed(0, 0) - started > limit_ms) {
             int status;
 

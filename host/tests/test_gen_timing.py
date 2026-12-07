@@ -150,3 +150,25 @@ class BlobSizeTest(unittest.TestCase):
         self.assertGreater(len(sizes), 50)
         too_big = {n: s for n, s in sizes.items() if s > 4096}
         self.assertEqual(too_big, {})
+
+
+class CommReadTest(unittest.TestCase):
+    def asm(self):
+        from nuonprobe.gen_timing import Asm, COMM_VDG, VID_HCNT
+        a = Asm("_x")
+        a.comm_read(COMM_VDG, VID_HCNT, "r10")
+        return [l.strip() for l in a.lines]
+
+    def test_drains_stale_packet_before_sending(self):
+        lines = self.asm()
+        send = lines.index("st_v v1,commxmit")
+        self.assertIn("ld_v commrecv,v1", lines[:send])
+
+    def test_retry_bit_set_with_target(self):
+        self.assertIn(f"st_s #${65 | 1 << 13:04X},commctl", self.asm())
+
+    def test_reply_source_checked(self):
+        lines = self.asm()
+        got = [i for i, l in enumerate(lines) if l.startswith("_x_got")][0]
+        self.assertIn("bits #6,>>#16,r8", lines[got:])
+        self.assertIn("cmp #65,r8", lines[got:])

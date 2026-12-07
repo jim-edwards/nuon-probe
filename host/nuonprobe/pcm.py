@@ -46,6 +46,26 @@ def words_from_raw(path):
     return _words_from_le16(Path(path).read_bytes())
 
 
+def iter_words(path, chunk_words=1 << 20):
+    """A capture (.raw or .wav) a chunk at a time, so a long run does not
+    have to fit in memory."""
+    path = Path(path)
+    if path.suffix == ".wav":
+        with wave.open(str(path), "rb") as w:
+            while True:
+                data = w.readframes(chunk_words)
+                if not data:
+                    return
+                yield _words_from_le16(data)
+    else:
+        with open(path, "rb") as f:
+            while True:
+                data = f.read(chunk_words * 4)
+                if not data:
+                    return
+                yield _words_from_le16(data)
+
+
 def words_from_wav(path):
     with wave.open(str(path), "rb") as w:
         if w.getnchannels() != 2 or w.getsampwidth() != 2:

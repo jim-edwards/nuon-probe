@@ -79,7 +79,7 @@ group = 0
 mpe = "self"
 entry = "_t_self_bios_memory"
 kind = "identity"
-risk = 0
+risk = 9  # addresses come from Nuance's memory map, not the N501's
 values = ["crc_tables_64k", "crc_bios_ram_640k", "table_w0", "table_w1", "table_w2", "table_w3", "table_w4", "table_w5", "table_w6", "table_w7", "table_w8", "table_w9", "table_w10", "table_w11", "table_w12", "table_w13", "table_w14", "table_w15", "table_w16", "table_w17", "table_w18", "table_w19", "table_w20", "table_w21", "table_w22", "table_w23", "table_w24", "table_w25", "table_w26", "table_w27", "table_w28", "table_w29", "table_w30", "table_w31", "table_w32", "table_w33", "table_w34", "table_w35", "table_w36", "table_w37", "table_w38", "table_w39", "table_w40", "table_w41", "table_w42", "table_w43", "table_w44", "table_w45", "table_w46", "table_w47", "table_w48", "table_w49", "table_w50", "table_w51", "table_w52", "table_w53", "table_w54", "table_w55", "table_w56", "table_w57", "table_w58", "table_w59", "table_w60", "table_w61", "table_w62", "table_w63"]
 
 [[test]]

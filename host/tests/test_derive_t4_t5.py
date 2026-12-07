@@ -68,3 +68,20 @@ class DeriveTest(unittest.TestCase):
     def test_dma_rate(self):
         self.assertEqual(derive_dma_rate(cycles_per_dma=100.0, longs=16),
                          {"cycles_per_dma": 100.0, "bytes_per_cycle": 0.64})
+
+
+class LoopBudgetTest(unittest.TestCase):
+    """Runs that miss or move a lot of data must stay under the video
+    counter's ~33 ms wrap."""
+
+    def test_sweeps_use_64_loops(self):
+        for f in load(SWEEP)[:4]:
+            self.assertEqual(f.loops, 64, f.name)
+
+    def test_long_dmas_use_fewer_loops(self):
+        text = SWEEP + '\n[[dma]]\nname = "o255"\nbus = "other"\nread = true\nlongs = 255\n' \
+                       'base = 0x80400000\n\n[[dma]]\nname = "m4"\nbus = "main"\nread = true\n' \
+                       'longs = 4\nbase = 0x40400000\n\n[[dma]]\nname = "m64"\nbus = "main"\n' \
+                       'read = true\nlongs = 64\nbase = 0x40400000\n'
+        loops = {f.name: f.loops for f in load(text)}
+        self.assertEqual((loops["m4"], loops["m64"], loops["o255"]), (256, 64, 16))

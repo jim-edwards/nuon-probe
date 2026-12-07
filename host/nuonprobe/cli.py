@@ -17,8 +17,8 @@ import tomllib
 from pathlib import Path
 
 from . import results
-from .frames import RESULT, FrameDecoder
-from .pcm import check_channel, swap_words, words_from_raw, words_from_wav
+from .frames import CHANNEL_TEST, RESULT, FrameDecoder, channel_pattern
+from .pcm import check_channel, iter_words, swap_words
 from .video import decode_frames_from_video, pages_to_words
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -51,28 +51,51 @@ def capture(lab, out, seconds, power_cycle=False):
         p.wait()
 
 
-def _audio_words(run_dir):
-    for name, reader in (("spdif.raw", words_from_raw), ("spdif.wav", words_from_wav)):
+def _audio_path(run_dir):
+    for name in ("spdif.raw", "spdif.wav"):
         if (run_dir / name).exists():
-            return reader(run_dir / name)
+            return run_dir / name
     return None
+
+
+def _decode_audio(path, chunk_words, swapped=False):
+    dec, frames = FrameDecoder(), []
+    for words in iter_words(path, chunk_words):
+        frames += dec.feed(swap_words(words) if swapped else words)
+    return frames
+
+
+def _audio(path, chunk_words):
+    """Frames from the S/PDIF capture, and what the channel looked like.
+    CRC-valid frames show the channel is exact even if the channel test at
+    boot was missed (a late start, or a receiver still locking)."""
+    info = {"spdif": "not_exact", "spdif_swapped": False}
+    for swapped in (False, True):
+        frames = _decode_audio(path, chunk_words, swapped)
+        if frames:
+            seen = any(f.type == CHANNEL_TEST and f.payload == channel_pattern() for f in frames)
+            info.update(spdif="exact", spdif_swapped=swapped,
+                        spdif_reason="channel test seen" if seen else
+                        "channel test not seen; CRC-valid frames decoded")
+            return frames, info
+    first = next(iter_words(path, 1 << 21), [])
+    info["spdif_reason"] = check_channel(first).reason
+    return [], info
 
 
 def _results_payloads(frames):
     return [tuple(f.payload) for f in frames if f.type == RESULT]
 
 
-def decode(run_dir, suite):
+def decode(run_dir, suite, chunk_words=1 << 20):
     """Both captures to one results dict; dumps are written under run_dir."""
     run_dir = Path(run_dir)
     channel = {"spdif": "absent", "video": "absent"}
     audio_frames = video_frames = []
-    words = _audio_words(run_dir)
-    if words is not None:
-        report = check_channel(words)
-        channel["spdif"] = "exact" if report.exact else "not_exact"
-        if report.exact:
-            audio_frames = FrameDecoder().feed(swap_words(words) if report.swapped else words)
+    audio = _audio_path(run_dir)
+    if audio is not None:
+        audio_frames, info = _audio(audio, chunk_words)
+        channel.update(info)
     if (run_dir / "video.mkv").exists():
         pages = decode_frames_from_video(run_dir / "video.mkv")
         if pages:

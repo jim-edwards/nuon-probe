@@ -42,8 +42,16 @@ class Asm:
         self.lines.append(line if line.endswith(":") else "\t" + line)
 
     def comm_read(self, target, reg, dst):
-        tx, rx, got, end = (self.label(s) for s in ("tx", "rx", "got", "end"))
-        for line in (f"st_s #{target},commctl",
+        """Read a register of a Communication Bus device into dst, or -1
+        (NO_REPLY) if no reply comes. A packet already waiting is dropped
+        first, and a reply from anyone but the target is dropped too, so a
+        late or stray packet cannot shift later reads. The retry bit is set
+        so a busy device does not turn into a failed send."""
+        drain, send, tx, rx, got, take, end = (
+            self.label(s) for s in ("drain", "send", "tx", "rx", "got", "take", "end"))
+        for line in (f"{drain}:", "ld_s commctl,r8", "nop", "btst #31,r8", f"bra eq,{send},nop",
+                     "ld_v commrecv,v1", f"bra {drain},nop",
+                     f"{send}:", f"st_s #${target | 1 << 13:04X},commctl",
                      f"mv_s #${reg:04X},r4", "mv_s #0,r5", "mv_s #0,r6", "mv_s #0,r7",
                      "st_v v1,commxmit",
                      f"{tx}:", "ld_s commctl,r8", "nop", "btst #15,r8", f"bra ne,{tx},nop",
@@ -51,7 +59,9 @@ class Asm:
                      f"{rx}:", "ld_s commctl,r8", "nop", "btst #31,r8", f"bra ne,{got},nop",
                      "sub #1,r9", f"bra ne,{rx},nop",
                      f"mv_s #-1,{dst}", f"bra {end},nop",
-                     f"{got}:", "ld_v commrecv,v1", "nop", f"mv_s r5,{dst}",
+                     f"{got}:", "bits #6,>>#16,r8", f"cmp #{target},r8", f"bra eq,{take},nop",
+                     "ld_v commrecv,v1", f"bra {rx},nop",
+                     f"{take}:", "ld_v commrecv,v1", "nop", f"mv_s r5,{dst}",
                      f"{end}:"):
             self(line)
 
@@ -206,7 +216,9 @@ def _sweep_forms(w):
             forms.append(Form(
                 f"{w['name']}_r{region}_s{stride}",
                 ["ld_s ({m}),{b}", f"add #{stride},{{m}}"],
-                w.get("repeat", 64), w.get("loops", 1024), tuple(w.get("mpes", (0,))),
+                # 64 loops: a run that misses on every load must still fit in
+                # the video counter's ~33 ms wrap
+                w.get("repeat", 64), w.get("loops", 64), tuple(w.get("mpes", (0,))),
                 base=w["base"],
                 per_loop=("sub r18,{m}", f"and #${region - 1:08X},{{m}}", "add r18,{m}")))
     return forms
@@ -225,7 +237,9 @@ def _dma_form(d):
     packet = "\n".join(["{@p}:", f"ld_s {ctl},r13", "nop", "btst #4,r13", "bra ne,{@p},nop",
                         f"st_s r17,{ptr}",
                         "{@w}:", f"ld_s {ctl},r13", "nop", "and #$F,r13", "bra ne,{@w},nop"])
-    return Form(d["name"], [packet], d.get("repeat", 16), d.get("loops", 256),
+    # fewer loops for long transfers, to stay inside the video counter's wrap
+    loops = 256 if d["longs"] < 64 else 64 if d["longs"] < 128 else 16
+    return Form(d["name"], [packet], d.get("repeat", 16), d.get("loops", loops),
                 tuple(d.get("mpes", (1, 2))), setup=setup, longs=d["longs"])
 
 

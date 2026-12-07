@@ -12,6 +12,7 @@
 #include <nuon/bios.h>
 #include <nuon/audio.h>
 #include <nuon/cache.h>
+#include <nuon/time.h>
 #include "out_audio.h"
 #include "screen.h"
 
@@ -31,6 +32,37 @@ static long base_mode;
 static long rate_hz;
 static unsigned seq;
 static int video_dumps;
+
+/* If the audio interrupt stops (or never starts) while data is waiting,
+   give up on audio after this long and carry on with the screen alone. */
+#define AUDIO_WATCHDOG_US 5000000
+static int audio_dead;
+static long watch_count;
+static u32 watch_since;
+
+static u32 now_us(void)
+{
+    long secs = 0, usecs = 0;
+
+    _TimeElapsed(&secs, &usecs);
+    return (u32)secs * 1000000UL + (u32)usecs;
+}
+
+/* Call while waiting on the audio interrupt; returns 1 once audio is dead. */
+static int audio_stalled(void)
+{
+    if (audio_dead)
+        return 1;
+    if (audio_irq_count != watch_count) {
+        watch_count = audio_irq_count;
+        watch_since = now_us();
+    } else if (now_us() - watch_since > AUDIO_WATCHDOG_US) {
+        audio_dead = 1;
+        fifo_count = 0;
+        screen_status("audio: no interrupts, results on screen only", 4);
+    }
+    return audio_dead;
+}
 
 static void refill(u32 *half)
 {
@@ -59,8 +91,13 @@ void out_pump(void)
 
 static void put_word(u32 w)
 {
-    while (fifo_count == FIFO_WORDS)
+    while (fifo_count == FIFO_WORDS) {
         out_pump();
+        if (audio_stalled())
+            return;
+    }
+    if (audio_dead)
+        return;
     fifo[fifo_head] = w;
     fifo_head = (fifo_head + 1) % FIFO_WORDS;
     fifo_count++;
@@ -118,12 +155,12 @@ void out_flush(void)
 {
     long target;
 
-    while (fifo_count > 0 || screen_pending() > 0)
+    while ((fifo_count > 0 && !audio_stalled()) || screen_pending() > 0)
         out_pump();
     /* The last data went into one half; it has played once both halves
        have been handed over again. */
     target = audio_irq_count + 2;
-    while (audio_irq_count - target < 0)
+    while (audio_irq_count - target < 0 && !audio_stalled())
         out_pump();
 }
 
@@ -160,5 +197,7 @@ int out_init(void)
     base_mode = STREAM_TWO_16_BIT | BUFFER_SIZE_64K | ENABLE_AUDIO_DMA;
     armed = ENABLE_HALF_INT;
     _AudioSetChannelMode(base_mode | armed);
+    watch_count = audio_irq_count;
+    watch_since = now_us();
     return 0;
 }
