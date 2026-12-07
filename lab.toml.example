@@ -1,0 +1,18 @@
+# Copy to lab.toml (not committed) and fill in for the capture machine.
+
+[audio]
+# The S/PDIF capture device, as arecord names it (arecord -l lists them).
+# Use the hw: device so nothing resamples or mixes the stream.
+device = "hw:CARD=SPDIF,DEV=0"
+rate = 48000
+
+[video]
+# The component capture device and any ffmpeg input options it needs.
+device = "/dev/video0"
+input_args = "-video_size 720x480 -framerate 30000/1001"
+
+[power]
+# Shell commands that switch the player off and on, for --power-cycle.
+off = ""
+on = ""
+off_seconds = 5

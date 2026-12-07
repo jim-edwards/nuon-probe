@@ -1,0 +1,154 @@
+# Copyright (c) 2026 Jim Edwards. BSD-3-Clause, see LICENSE.
+"""python3 -m nuonprobe capture | decode | compare
+
+capture   record S/PDIF and component video from the player into a run dir
+decode    turn a run dir's captures into results.json and dumps/
+compare   list the tests whose results differ between two runs
+"""
+
+import argparse
+import datetime
+import json
+import shlex
+import subprocess
+import sys
+import time
+import tomllib
+from pathlib import Path
+
+from . import results
+from .frames import RESULT, FrameDecoder
+from .pcm import check_channel, swap_words, words_from_raw, words_from_wav
+from .video import decode_frames_from_video, pages_to_words
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def load_lab(path):
+    with open(path, "rb") as f:
+        return tomllib.load(f)
+
+
+def capture(lab, out, seconds, power_cycle=False):
+    out.mkdir(parents=True, exist_ok=True)
+    power = lab.get("power", {})
+    if power_cycle and power.get("off"):
+        subprocess.run(power["off"], shell=True, check=True)
+        time.sleep(power.get("off_seconds", 5))
+    audio = lab["audio"]
+    video = lab.get("video", {})
+    procs = [subprocess.Popen(
+        ["arecord", "-D", audio["device"], "-f", "S16_LE", "-c", "2",
+         "-r", str(audio.get("rate", 48000)), "-t", "raw", "-d", str(seconds),
+         str(out / "spdif.raw")])]
+    if video.get("device"):
+        procs.append(subprocess.Popen(
+            ["ffmpeg", "-v", "error", "-y", "-f", "v4l2", *shlex.split(video.get("input_args", "")),
+             "-i", video["device"], "-t", str(seconds), "-c:v", "ffv1", str(out / "video.mkv")]))
+    if power_cycle and power.get("on"):
+        subprocess.run(power["on"], shell=True, check=True)
+    for p in procs:
+        p.wait()
+
+
+def _audio_words(run_dir):
+    for name, reader in (("spdif.raw", words_from_raw), ("spdif.wav", words_from_wav)):
+        if (run_dir / name).exists():
+            return reader(run_dir / name)
+    return None
+
+
+def _results_payloads(frames):
+    return [tuple(f.payload) for f in frames if f.type == RESULT]
+
+
+def decode(run_dir, suite):
+    """Both captures to one results dict; dumps are written under run_dir."""
+    run_dir = Path(run_dir)
+    channel = {"spdif": "absent", "video": "absent"}
+    audio_frames = video_frames = []
+    words = _audio_words(run_dir)
+    if words is not None:
+        report = check_channel(words)
+        channel["spdif"] = "exact" if report.exact else "not_exact"
+        if report.exact:
+            audio_frames = FrameDecoder().feed(swap_words(words) if report.swapped else words)
+    if (run_dir / "video.mkv").exists():
+        pages = decode_frames_from_video(run_dir / "video.mkv")
+        if pages:
+            channel["video"] = "ok"
+            video_frames = FrameDecoder().feed(pages_to_words(pages))
+    frames = audio_frames or video_frames
+    r = results.build(frames, suite)
+    r["run_id"] = run_dir.name
+    r["captured"] = datetime.datetime.fromtimestamp(
+        max((p.stat().st_mtime for p in run_dir.iterdir()), default=time.time())).isoformat()
+    r["channel"] = channel
+    r["from"] = "spdif" if audio_frames else ("video" if video_frames else "nothing")
+    if audio_frames and video_frames:
+        # every result the screen showed must match the audio
+        audio = set(_results_payloads(audio_frames))
+        r["video_agrees"] = all(p in audio for p in _results_payloads(video_frames))
+    r["dumps"] = results.reassemble_dumps(frames, suite, run_dir)
+    results.save(r, run_dir)
+    return r
+
+
+def compare(a, b):
+    """Tests whose status or values differ, with derived numbers side by side."""
+    out = []
+    for name in sorted(set(a["tests"]) | set(b["tests"])):
+        ta, tb = a["tests"].get(name), b["tests"].get(name)
+        if ta and tb and ta["status"] == tb["status"] and ta["values"] == tb["values"]:
+            continue
+        out.append({"name": name,
+                    "a": ta and {"status": ta["status"], "derived": ta["derived"]},
+                    "b": tb and {"status": tb["status"], "derived": tb["derived"]}})
+    return out
+
+
+def _summary(r):
+    statuses = {}
+    for t in r["tests"].values():
+        statuses[t["status"]] = statuses.get(t["status"], 0) + 1
+    lines = [f"run {r['run_id']}: channel {r['channel']}, results from {r['from']}",
+             f"tests: {statuses}", f"run end: {r.get('run_end')}",
+             f"dumps: {', '.join(f'{k} {v['bytes']} bytes' for k, v in r['dumps'].items())}"]
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="python3 -m nuonprobe", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("capture", help="record a run from the player")
+    c.add_argument("--out", required=True, type=Path)
+    c.add_argument("--seconds", type=int, default=600)
+    c.add_argument("--lab", type=Path, default=ROOT / "lab.toml")
+    c.add_argument("--power-cycle", action="store_true")
+    d = sub.add_parser("decode", help="decode a run directory")
+    d.add_argument("run_dir", type=Path)
+    d.add_argument("--suite", type=Path, default=ROOT / "build" / "suite.json")
+    m = sub.add_parser("compare", help="compare two decoded runs")
+    m.add_argument("a", type=Path)
+    m.add_argument("b", type=Path)
+    args = p.parse_args(argv)
+
+    if args.cmd == "capture":
+        capture(load_lab(args.lab), args.out, args.seconds, args.power_cycle)
+    elif args.cmd == "decode":
+        r = decode(args.run_dir, json.loads(args.suite.read_text()))
+        summary = _summary(r)
+        (Path(args.run_dir) / "summary.txt").write_text(summary + "\n")
+        print(summary)
+    elif args.cmd == "compare":
+        def load(path):
+            path = path / "results.json" if path.is_dir() else path
+            return json.loads(path.read_text())
+        for diff in compare(load(args.a), load(args.b)):
+            print(f"{diff['name']}:\n  a: {diff['a']}\n  b: {diff['b']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
