@@ -17,6 +17,9 @@ typedef struct {
     u32 nvalues;
     u32 kind;
     u32 timeout_us;
+    u32 partner_mpe;   /* MPE_SELF when there is none */
+    u32 partner_entry; /* started before the test, stopped after it */
+    u32 partner_end;
 } suite_entry;
 
 #define MPE_SELF 0xFF

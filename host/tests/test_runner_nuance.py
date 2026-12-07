@@ -1,12 +1,7 @@
 # Copyright (c) 2026 Jim Edwards. BSD-3-Clause, see LICENSE.
-import json
-import tempfile
 import unittest
-from pathlib import Path
 
-from nuonprobe import nuance, results
-from nuonprobe.frames import FrameDecoder
-from nuonprobe.pcm import words_from_wav
+from nuonprobe import nuance
 
 BUILD = nuance.ROOT / "build" / "nuance"
 
@@ -15,14 +10,9 @@ BUILD = nuance.ROOT / "build" / "nuance"
 class RunnerInNuanceTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        disc = BUILD / "NUON.CD"
-        if not disc.exists():
+        if not (BUILD / "NUON.CD").exists():
             raise unittest.SkipTest("build/nuance/NUON.CD missing: run make disc")
-        with tempfile.TemporaryDirectory() as d:
-            wav = nuance.run_audio(disc, 9000, Path(d) / "out.wav", timeout=600)
-            frames = FrameDecoder().feed(words_from_wav(wav))
-        suite = json.loads((BUILD / "suite.json").read_text())
-        cls.r = results.build(frames, suite)
+        cls.r = nuance.full_run()
 
     def test_results_arrive(self):
         tests = self.r["tests"]

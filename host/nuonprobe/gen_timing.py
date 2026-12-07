@@ -84,12 +84,15 @@ class Asm:
         self(f"bra ne,{top},nop")
 
 
-def test_block(entry, body):
-    """One position-independent test, from entry to entry_end."""
+def test_block(entry, body, tail=(), done=True):
+    """One position-independent test, from entry to entry_end. Tail lines
+    (an interrupt handler, say) go after the end of the test proper."""
     asm = Asm(entry)
     body(asm)
+    end = ["\ttest_done"] if done else []
+    tail = [l if l.endswith(":") else "\t" + l for l in tail]
     return "\n".join(["", "\t.align.v", f"\t.export {entry}, {entry}_end", f"{entry}:",
-                      *asm.lines, "\ttest_done", f"{entry}_end:", ""])
+                      *asm.lines, *end, *tail, f"{entry}_end:", ""])
 
 
 def header(title):
@@ -166,6 +169,10 @@ class Form:
     per_loop: tuple = ()  # packets run once per loop, in both loops
     setup: tuple = ()  # lines run once before timing
     longs: int = 0  # DMA length, for the rate
+    teardown: tuple = ()  # lines run once after timing
+    tail: tuple = ()  # code placed after the test (interrupt handlers)
+    partner_mpe: object = None
+    partner_entry: str = ""
 
 
 def load_forms(path):
@@ -281,6 +288,8 @@ def _timed_form(form):
             for packet in form.packets:
                 _packet(asm, packet)
             asm.store(REGS.get(form.observe, form.observe), len(TIMING_VALUES))
+        for line in form.teardown:
+            asm(line)
     return body
 
 
@@ -289,17 +298,227 @@ def generate_forms(forms, group):
     blocks, tests = [], []
     for fi, form in enumerate(forms):
         entry = f"_t{group}_{form.name}"
-        blocks.append(test_block(entry, _timed_form(form)))
+        blocks.append(test_block(entry, _timed_form(form), form.tail))
         for m in form.mpes:
+            partner = ({"partner_mpe": form.partner_mpe, "partner_entry": form.partner_entry}
+                       if form.partner_entry else {})
             tests.append({"id": fi * 4 + m, "name": f"{form.name}_mpe{m}", "group": group,
                           "mpe": m, "entry": entry, "kind": "timing", "risk": group,
                           "values": TIMING_VALUES + (["observed"] if form.observe else []),
                           "params": {"repeat": form.repeat, "loops": form.loops,
                                      "packets": len(form.packets),
-                                     **({"longs": form.longs} if form.longs else {})}})
+                                     **({"longs": form.longs} if form.longs else {})},
+                          **partner})
     title = {2: "T2: instruction timing", 3: "T3: hazards", 4: "T4: memory and caches",
-             5: "T5: DMA"}.get(group, f"T{group}")
+             5: "T5: DMA", 6: "T6: Communication Bus", 7: "T7: interrupts"}.get(group, f"T{group}")
     return header(title) + "".join(blocks), tests
+
+
+# T6: the Communication Bus between MPEs -----------------------------------
+
+def _comm_send(target):
+    """Send v1 to target and wait until the transmit buffer is free."""
+    return "\n".join([f"st_s #{target},commctl", "st_v v1,commxmit",
+                      "{@t}:", "ld_s commctl,r13", "nop", "btst #15,r13", "bra ne,{@t},nop"])
+
+
+def _wait_recv():
+    return "\n".join(["{@r}:", "ld_s commctl,r13", "nop", "btst #31,r13", "bra eq,{@r},nop",
+                      "ld_v commrecv,v2"])
+
+
+def _partner_echo():
+    """Echo every packet back to its sender, polling."""
+    def body(asm):
+        top, tx = asm.label("rx"), asm.label("tx")
+        for line in (f"{top}:", "ld_s commctl,r8", "nop", "btst #31,r8", f"bra eq,{top},nop",
+                     "ld_v commrecv,v1", "nop", "bits #6,>>#16,r8", "st_s r8,commctl",
+                     "st_v v1,commxmit",
+                     f"{tx}:", "ld_s commctl,r8", "nop", "btst #15,r8", f"bra ne,{tx},nop",
+                     f"bra {top},nop"):
+            asm(line)
+    return test_block("_t6_echo", body, done=False)
+
+
+ECHO_IRQ_HANDLER = ["_t6_echo_irq_handler:",
+                    "ld_v commrecv,v1", "nop", "ld_s commctl,r8", "nop", "bits #6,>>#16,r8",
+                    "st_s r8,commctl", "st_v v1,commxmit",
+                    "_t6_echo_irq_tx:", "ld_s commctl,r8", "nop", "btst #15,r8",
+                    "bra ne,_t6_echo_irq_tx,nop",
+                    "st_s #$10,intclr", "rti rzi1", "nop", "nop"]
+
+
+def _partner_echo_irq():
+    """Echo from the Communication Bus receive interrupt; idle otherwise."""
+    def body(asm):
+        idle = asm.label("idle")
+        for line in ("st_s #$20300000+(_t6_echo_irq_handler-_t6_echo_irq),intvec1",
+                     "st_s #$FFFFFFFF,intclr", "st_s #$10,inten1", "st_s #4,intctl",
+                     f"{idle}:", f"bra {idle},nop"):
+            asm(line)
+    return test_block("_t6_echo_irq", body, ECHO_IRQ_HANDLER, done=False)
+
+
+def _partner_idle():
+    """Never reads the bus, so its receive buffer fills."""
+    def body(asm):
+        idle = asm.label("idle")
+        asm(f"{idle}:")
+        asm(f"bra {idle},nop")
+    return test_block("_t6_idle", body, done=False)
+
+
+FULL_POLLS = 100000
+
+
+def _full_receiver():
+    """Three packets to a partner that never reads: commctl after each, and how
+    long the second and third sends wait before the buffer frees or fails."""
+    def body(asm):
+        for i in range(3):
+            wait, done = asm.label("wait"), asm.label("done")
+            for line in ("st_s #2,commctl", "st_v v1,commxmit", f"mv_s #{FULL_POLLS},r9",
+                         f"{wait}:", "ld_s commctl,r8", "nop", "btst #15,r8",
+                         f"bra eq,{done},nop", "sub #1,r9", f"bra ne,{wait},nop",
+                         f"{done}:", "ld_s commctl,r8", "nop"):
+                asm(line)
+            asm.store("r8", 2 * i)
+            asm.store("r9", 2 * i + 1)
+    return test_block("_t6_full_receiver", body)
+
+
+def generate_t6():
+    forms = []
+    for a, b in ((0, 1), (1, 0), (0, 2), (2, 0), (1, 2), (2, 1)):
+        forms.append(Form(f"roundtrip_{a}{b}", [_comm_send(b) + "\n" + _wait_recv()],
+                          repeat=16, loops=64, mpes=(a,), partner_mpe=b,
+                          partner_entry="_t6_echo"))
+    forms.append(Form("roundtrip_irq_12", [_comm_send(2) + "\n" + _wait_recv()],
+                      repeat=16, loops=64, mpes=(1,), partner_mpe=2,
+                      partner_entry="_t6_echo_irq"))
+    asm, tests = generate_forms(forms, 6)
+    asm += _partner_echo() + _partner_echo_irq() + _partner_idle() + _full_receiver()
+    tests.append({"id": 100, "name": "full_receiver_mpe1", "group": 6, "mpe": 1,
+                  "entry": "_t6_full_receiver", "kind": "functional", "risk": 6,
+                  "values": ["ctl1", "polls_left1", "ctl2", "polls_left2", "ctl3", "polls_left3"],
+                  "partner_mpe": 2, "partner_entry": "_t6_idle"})
+    return asm, tests
+
+
+# T7: interrupts ---------------------------------------------------------------
+
+SWINT_HANDLER = ["_t7_swint_handler:", "st_s #2,intclr", "ld_s cc,r16", "add #1,r15",
+                 "st_s r16,cc", "rti rzi1", "nop", "nop"]
+
+
+def generate_t7():
+    """A software interrupt per packet: raise it, wait for the handler to count it."""
+    form = Form("swint",
+                ["\n".join(["mv_s r15,r14", "st_s #2,intsrc",
+                            "{@w}:", "cmp r14,r15", "bra eq,{@w},nop"])],
+                repeat=16, loops=256,
+                setup=("mv_s #0,r15", "st_s #$20300000+(_t7_swint_handler-_t7_swint),intvec1",
+                       "st_s #$FFFFFFFF,intclr", "st_s #2,inten1", "st_s #4,intctl"),
+                teardown=("st_s #8,intctl", "st_s #0,inten1", "st_s #$FFFFFFFF,intclr"),
+                tail=tuple(SWINT_HANDLER))
+    return generate_forms([form], 7)
+
+
+# T8: results and flags of ALU and MUL operations -------------------------
+
+T8_EDGES = [(0, 0), (1, 0xFFFFFFFF), (0xFFFFFFFF, 1), (0x7FFFFFFF, 1),
+            (0x80000000, 0xFFFFFFFF), (0x80000000, 0x80000000), (0x7FFFFFFF, 0x7FFFFFFF),
+            (32, 5), (0xFFFFFFE0, 5), (31, 5), (0xFFFFFFE1, 5), (16, 0xFFFFFFFB)]
+T8_SETS = 128
+T8_SEED = 0xC0FFEE00
+
+# (name, packet, result register). a is in r20 and b in r21 before each.
+T8_OPS = [("add", "add r20,r21", "r21"), ("sub", "sub r20,r21", "r21"),
+          ("and", "and r20,r21", "r21"), ("or", "or r20,r21", "r21"),
+          ("eor", "eor r20,r21", "r21"), ("cmp", "cmp r20,r21", "r21"),
+          ("addwc", "addwc r20,r21", "r21"), ("subwc", "subwc r20,r21", "r21"),
+          ("as", "as r20,r21", "r21"), ("ls", "ls r20,r21", "r21"),
+          ("rot", "rot r20,r21", "r21"), ("msb", "msb r20,r21", "r21"),
+          ("abs", "abs r21", "r21"), ("neg", "neg r21", "r21"),
+          ("mul16", "mul r20,r21,>>#16,r21", "r21"), ("mul0", "mul r20,r21,>>#0,r21", "r21"),
+          ("addm", "addm r20,r21,r22", "r22"), ("subm", "subm r20,r21,r22", "r22"),
+          ("butt", "butt r20,r21,r22", "r22")]
+
+
+def _xorshift(x):
+    x ^= (x << 13) & 0xFFFFFFFF
+    x ^= x >> 17
+    x ^= (x << 5) & 0xFFFFFFFF
+    return x
+
+
+def t8_operands(op_index):
+    """The (a, b) pairs a T8 test uses, in order: the edge cases, then pairs
+    from xorshift32 seeded with T8_SEED + op_index."""
+    pairs = list(T8_EDGES)
+    x = T8_SEED + op_index
+    while len(pairs) < T8_SETS:
+        x = _xorshift(x)
+        a = x
+        x = _xorshift(x)
+        pairs.append((a, x))
+    return pairs
+
+
+def t8_checksum(values):
+    h = 0
+    for v in values:
+        h = ((h * 33) & 0xFFFFFFFF) ^ v
+    return h
+
+
+def t8_value_names():
+    return (["hash_results", "hash_flags"] + [f"result{i}" for i in range(T8_SETS)]
+            + [f"flags{i}" for i in range(T8_SETS)])
+
+
+def _t8_test(op_index, packet, result):
+    def body(asm):
+        def one_set():
+            for line in (packet, "nop", "nop", "nop", "ld_s cc,r23", "nop",
+                         f"st_s {result},(r19)", "add #4,r19", "st_s r23,(r18)", "add #4,r18",
+                         "copy r26,r27", "lsl #5,r27", "add r27,r26", f"eor {result},r26",
+                         "copy r28,r27", "lsl #5,r27", "add r27,r28", "eor r23,r28"):
+                asm(line)
+
+        for line in ("mv_s #0,r26", "mv_s #0,r28", "mv_s #RESULTS+8,r19",
+                     f"mv_s #RESULTS+{8 + 4 * T8_SETS},r18",
+                     f"mv_s #${T8_SEED + op_index:08X},r24"):
+            asm(line)
+        for a, b in T8_EDGES:
+            asm(f"mv_s #${a:08X},r20")
+            asm(f"mv_s #${b:08X},r21")
+            one_set()
+        top = asm.label("set")
+        asm(f"mv_s #{T8_SETS - len(T8_EDGES)},r13")
+        asm(f"{top}:")
+        for dst in ("r20", "r21"):
+            for line in ("copy r24,r25", "lsl #13,r25", "eor r25,r24",
+                         "copy r24,r25", "lsr #17,r25", "eor r25,r24",
+                         "copy r24,r25", "lsl #5,r25", "eor r25,r24", f"copy r24,{dst}"):
+                asm(line)
+        one_set()
+        asm("sub #1,r13")
+        asm(f"bra ne,{top},nop")
+        asm.store("r26", 0)
+        asm.store("r28", 1)
+    return body
+
+
+def generate_t8():
+    blocks, tests = [], []
+    for i, (name, packet, result) in enumerate(T8_OPS):
+        entry = f"_t8_{name}"
+        blocks.append(test_block(entry, _t8_test(i, packet, result)))
+        tests.append({"id": i, "name": f"t8_{name}", "group": 8, "mpe": 1, "entry": entry,
+                      "kind": "functional", "risk": 8, "values": t8_value_names(),
+                      "params": {"op_index": i}})
+    return header("T8: results and flags") + "".join(blocks), tests
 
 
 def _toml_value(v):
@@ -332,6 +551,11 @@ def main(argv=None):
     for name, group in (("t2_instructions", 2), ("t3_hazards", 3), ("t4_memory", 4),
                         ("t5_dma", 5)):
         asm, tests = generate_forms(load_forms(Path(args.forms_dir) / f"{name}.toml"), group)
+        (out / f"{name}.s").write_text(asm)
+        write_tests_toml(tests, out / f"{name}.toml")
+    for name, gen in (("t6_comm", generate_t6), ("t7_irq", generate_t7),
+                      ("t8_functional", generate_t8)):
+        asm, tests = gen()
         (out / f"{name}.s").write_text(asm)
         write_tests_toml(tests, out / f"{name}.toml")
 

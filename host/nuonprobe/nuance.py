@@ -56,3 +56,20 @@ def run_shots(cof, frames, every, out_dir, timeout=300):
                     "--out", str(out_dir), "--timeout", str(timeout), str(cof)],
                    check=True, capture_output=True)
     return sorted(out_dir.glob("frame_*.png"))
+
+
+def full_run(frames=9000, timeout=900):
+    """The Nuance build's whole suite, decoded to results. The audio is kept
+    next to the disc and reused until the disc is rebuilt, so several test
+    files can share one two-minute run."""
+    import json
+    from . import results
+    from .frames import FrameDecoder
+    from .pcm import words_from_wav
+
+    build = ROOT / "build" / "nuance"
+    disc, wav = build / "NUON.CD", build / "run.wav"
+    if not wav.exists() or wav.stat().st_mtime < disc.stat().st_mtime:
+        run_audio(disc, frames, wav, timeout)
+    suite = json.loads((build / "suite.json").read_text())
+    return results.build(FrameDecoder().feed(words_from_wav(wav)), suite)

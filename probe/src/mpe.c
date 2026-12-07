@@ -23,6 +23,12 @@
 #define DONE_ADDR  (DTRAM_BASE + DTRAM_SIZE - 4)
 #define DONE_MAGIC 0x444F4E45
 #define EXCEPSRC   0x20500010
+#define INTCLR     0x205000E0
+#define INTCTL     0x205000F0
+#define INTEN1     0x20500100
+
+/* Give a partner this long to reach its loop before the test starts. */
+#define PARTNER_START_US 2000
 
 static int owned[4];
 static u32 zeros[DTRAM_SIZE / 4];
@@ -42,6 +48,23 @@ void mpe_setup(void)
         owned[n] = _MPEAllocSpecific(n) == n;
 }
 
+/* Stop an MPE and leave its interrupts off, whatever the last test did. */
+static void quiet(int m)
+{
+    _MPEStop(m);
+    _MPEWriteRegister(m, (void *)INTEN1, 0);
+    _MPEWriteRegister(m, (void *)INTCLR, 0xFFFFFFFF);
+    _MPEWriteRegister(m, (void *)INTCTL, 0x88); /* both software masks set */
+}
+
+static void start(int m, u32 entry, u32 end)
+{
+    quiet(m);
+    _MPELoad(m, (void *)DTRAM_BASE, zeros, DTRAM_SIZE);
+    _MPELoad(m, (void *)IRAM_BASE, (void *)entry, end - entry);
+    _MPERun(m, (void *)IRAM_BASE);
+}
+
 static u32 read_done(int m)
 {
     CopyFromMPE(m, done_buf, (void *)DONE_ADDR, 4);
@@ -57,12 +80,35 @@ static u32 now_us(void)
     return (u32)secs * 1000000UL + (u32)usecs;
 }
 
+static int run_on_mpe(const suite_entry *t, u32 *values, int max_values, u32 timeout_us,
+                      u32 *elapsed_us);
+
 int mpe_run_test(const suite_entry *t, u32 *values, int max_values, u32 timeout_us,
                  u32 *elapsed_us)
 {
+    int p = t->partner_mpe, status;
+    u32 t0;
+
+    if (p == MPE_SELF)
+        return run_on_mpe(t, values, max_values, timeout_us, elapsed_us);
+    *elapsed_us = 0;
+    if (p > 2 || !owned[p])
+        return ST_SKIPPED;
+    start(p, t->partner_entry, t->partner_end);
+    t0 = now_us();
+    while (now_us() - t0 < PARTNER_START_US)
+        out_pump();
+    status = run_on_mpe(t, values, max_values, timeout_us, elapsed_us);
+    quiet(p);
+    return status;
+}
+
+static int run_on_mpe(const suite_entry *t, u32 *values, int max_values, u32 timeout_us,
+                      u32 *elapsed_us)
+{
     int m = t->mpe;
     int n = t->nvalues < (u32)max_values ? (int)t->nvalues : max_values;
-    unsigned long start, limit_ms = timeout_us / 1000 + 1;
+    unsigned long started, limit_ms = timeout_us / 1000 + 1;
 
     u32 t0;
 
@@ -78,23 +124,24 @@ int mpe_run_test(const suite_entry *t, u32 *values, int max_values, u32 timeout_
     if (m > 3 || !owned[m])
         return ST_SKIPPED;
 
-    _MPEStop(m);
-    _MPELoad(m, (void *)DTRAM_BASE, zeros, DTRAM_SIZE);
-    _MPELoad(m, (void *)IRAM_BASE, (void *)t->entry, t->end - t->entry);
-    _MPERun(m, (void *)IRAM_BASE);
+    start(m, t->entry, t->end);
 
     t0 = now_us();
-    start = _TimeElapsed(0, 0);
+    started = _TimeElapsed(0, 0);
     while (read_done(m) != DONE_MAGIC) {
-        if (_TimeElapsed(0, 0) - start > limit_ms) {
+        if (_TimeElapsed(0, 0) - started > limit_ms) {
+            int status;
+
             *elapsed_us = now_us() - t0;
             _MPEStop(m);
-            return _MPEReadRegister(m, (void *)EXCEPSRC) ? ST_FAULT : ST_TIMEOUT;
+            status = _MPEReadRegister(m, (void *)EXCEPSRC) ? ST_FAULT : ST_TIMEOUT;
+            quiet(m);
+            return status;
         }
         out_pump();
     }
     *elapsed_us = now_us() - t0;
-    _MPEStop(m);
+    quiet(m);
     if (n > 0) {
         int i;
 
