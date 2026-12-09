@@ -40,6 +40,16 @@ class GenerateTest(unittest.TestCase):
         block = asm.split("_t7_swint:")[1].split("test_done")[0]
         self.assertIn("st_s #0,inten1", block)
 
+    def test_t8_sets_cc_before_every_operation(self):
+        # disc 1.0 let flags carry from one set to the next and from the
+        # test before; each set now starts from a known cc
+        asm, tests = generate_t8()
+        add = asm.split("_t8_add:")[1].split("test_done")[0]
+        self.assertEqual(add.count("st_s #0,cc"), add.count("add r20,r21"))
+        cz = asm.split("_t8_addwc_cz:")[1].split("test_done")[0]
+        self.assertIn("st_s #3,cc\n\tnop\n\tnop\n\taddwc r20,r21", cz)
+        self.assertEqual(tests[0]["values"][-1], "cc_at_start")
+
     @unittest.skipUnless(LLAMA.exists(), "VM Labs SDK not found")
     def test_generated_sources_assemble(self):
         for gen in (generate_t6, generate_t7, generate_t8):

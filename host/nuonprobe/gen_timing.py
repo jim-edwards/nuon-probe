@@ -468,17 +468,29 @@ T8_EDGES = [(0, 0), (1, 0xFFFFFFFF), (0xFFFFFFFF, 1), (0x7FFFFFFF, 1),
 T8_SETS = 128
 T8_SEED = 0xC0FFEE00
 
-# (name, packet, result register). a is in r20 and b in r21 before each.
-T8_OPS = [("add", "add r20,r21", "r21"), ("sub", "sub r20,r21", "r21"),
-          ("and", "and r20,r21", "r21"), ("or", "or r20,r21", "r21"),
-          ("eor", "eor r20,r21", "r21"), ("cmp", "cmp r20,r21", "r21"),
-          ("addwc", "addwc r20,r21", "r21"), ("subwc", "subwc r20,r21", "r21"),
-          ("as", "as r20,r21", "r21"), ("ls", "ls r20,r21", "r21"),
-          ("rot", "rot r20,r21", "r21"), ("msb", "msb r20,r21", "r21"),
-          ("abs", "abs r21", "r21"), ("neg", "neg r21", "r21"),
-          ("mul16", "mul r20,r21,>>#16,r21", "r21"), ("mul0", "mul r20,r21,>>#0,r21", "r21"),
-          ("addm", "addm r20,r21,r22", "r22"), ("subm", "subm r20,r21,r22", "r22"),
-          ("butt", "butt r20,r21,r22", "r22")]
+# (name, packet, result register, cc before). a is in r20 and b in r21
+# before each, and cc is set to the last field, so no flag is left over from
+# the set before (disc 1.0 let them carry, and could not tell an operation's
+# flags from the ones it leaves alone). The _cz and _cc variants start with
+# flags set, to see carry in, sticky Z, and which flags an operation keeps.
+CC_Z, CC_C, CC_LOW5 = 0x1, 0x2, 0x1F
+T8_OPS = [("add", "add r20,r21", "r21", 0), ("sub", "sub r20,r21", "r21", 0),
+          ("and", "and r20,r21", "r21", 0), ("or", "or r20,r21", "r21", 0),
+          ("eor", "eor r20,r21", "r21", 0), ("cmp", "cmp r20,r21", "r21", 0),
+          ("addwc", "addwc r20,r21", "r21", 0), ("subwc", "subwc r20,r21", "r21", 0),
+          ("as", "as r20,r21", "r21", 0), ("ls", "ls r20,r21", "r21", 0),
+          ("rot", "rot r20,r21", "r21", 0), ("msb", "msb r20,r21", "r21", 0),
+          ("abs", "abs r21", "r21", 0), ("neg", "neg r21", "r21", 0),
+          ("mul16", "mul r20,r21,>>#16,r21", "r21", 0),
+          ("mul0", "mul r20,r21,>>#0,r21", "r21", 0),
+          ("addm", "addm r20,r21,r22", "r22", 0), ("subm", "subm r20,r21,r22", "r22", 0),
+          ("butt", "butt r20,r21,r22", "r22", 0),
+          ("addwc_cz", "addwc r20,r21", "r21", CC_C | CC_Z),
+          ("subwc_cz", "subwc r20,r21", "r21", CC_C | CC_Z),
+          ("mul16_cc", "mul r20,r21,>>#16,r21", "r21", CC_LOW5),
+          ("addm_cc", "addm r20,r21,r22", "r22", CC_LOW5),
+          ("butt_cc", "butt r20,r21,r22", "r22", CC_LOW5),
+          ("msb_cc", "msb r20,r21", "r21", CC_LOW5)]
 
 
 def _xorshift(x):
@@ -510,18 +522,24 @@ def t8_checksum(values):
 
 def t8_value_names():
     return (["hash_results", "hash_flags"] + [f"result{i}" for i in range(T8_SETS)]
-            + [f"flags{i}" for i in range(T8_SETS)])
+            + [f"flags{i}" for i in range(T8_SETS)] + ["cc_at_start"])
 
 
-def _t8_test(op_index, packet, result):
+def _t8_test(op_index, packet, result, cc):
     def body(asm):
         def one_set():
-            for line in (packet, "nop", "nop", "nop", "ld_s cc,r23", "nop",
+            for line in (f"st_s #{cc},cc", "nop", "nop",
+                         packet, "nop", "nop", "nop", "ld_s cc,r23", "nop",
                          f"st_s {result},(r19)", "add #4,r19", "st_s r23,(r18)", "add #4,r18",
                          "copy r26,r27", "lsl #5,r27", "add r27,r26", f"eor {result},r26",
                          "copy r28,r27", "lsl #5,r27", "add r27,r28", "eor r23,r28"):
                 asm(line)
 
+        # what the test found in cc, left by whatever ran before it
+        asm("ld_s cc,r23")
+        asm("nop")
+        asm("nop")
+        asm.store("r23", 2 + 2 * T8_SETS)
         for line in ("mv_s #0,r26", "mv_s #0,r28", "mv_s #RESULTS+8,r19",
                      f"mv_s #RESULTS+{8 + 4 * T8_SETS},r18",
                      f"mv_s #${T8_SEED + op_index:08X},r24"):
@@ -548,12 +566,12 @@ def _t8_test(op_index, packet, result):
 
 def generate_t8():
     blocks, tests = [], []
-    for i, (name, packet, result) in enumerate(T8_OPS):
+    for i, (name, packet, result, cc) in enumerate(T8_OPS):
         entry = f"_t8_{name}"
-        blocks.append(test_block(entry, _t8_test(i, packet, result)))
+        blocks.append(test_block(entry, _t8_test(i, packet, result, cc)))
         tests.append({"id": i, "name": f"t8_{name}", "group": 8, "mpe": 1, "entry": entry,
                       "kind": "functional", "risk": 8, "values": t8_value_names(),
-                      "params": {"op_index": i}})
+                      "params": {"op_index": i, "cc": cc}})
     return header("T8: results and flags") + "".join(blocks), tests
 
 

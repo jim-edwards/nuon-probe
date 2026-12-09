@@ -20,7 +20,7 @@ class T8ReferenceInNuanceTest(unittest.TestCase):
         cls.r = nuance.full_run()
 
     def test_add_results_match_host_operands(self):
-        op = [i for i, (name, _, _) in enumerate(T8_OPS) if name == "add"][0]
+        op = [i for i, (name, *_) in enumerate(T8_OPS) if name == "add"][0]
         t = self.r["tests"]["t8_add"]
         self.assertEqual(t["status"], "ok")
         expected = [(a + b) & 0xFFFFFFFF for a, b in t8_operands(op)]
