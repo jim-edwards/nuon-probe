@@ -39,12 +39,20 @@ class GenerateTest(unittest.TestCase):
         names = {t["name"] for t in tests}
         for n in ("irom_ld_mpe0", "irom_ld_mpe1", "irom_ld_mpe2", "irom_dma_mpe2_mpe1",
                   "dtrom_ld_mpe1", "dtags_ld_mpe0", "itags_ld_mpe0", "ctlreg_lo_mpe1",
-                  "ctlreg_hi_mpe1", "flash_mpe1", "sram0_mpe1"):
+                  "ctlreg_hi_mpe1", "flash_mpe1", "sram0_mpe1", "dtrom_dma_mpe0",
+                  "irom_dma_mpe0", "irom_dma_mpe1", "irom_dma_mpe2"):
             self.assertIn(n, names)
         for t in tests:
             self.assertEqual(t["kind"], "dump")
             self.assertEqual(t["values"], ["bytes", "crc"])
             self.assertEqual(t["risk"], 9)
+
+    def test_local_dma_writes_from_the_region_itself(self):
+        asm, _ = generate_t9()
+        block = asm.split("_t9_irom_dma:")[1].split("test_done")[0]
+        chunk = block.split("_chunk")[1]
+        self.assertIn("mv_s #$20100348,r16\n\tst_s r19,(r16)\n\tadd #256,r19", chunk)
+        self.assertNotIn("ld_s (r19)", block)
 
     def test_control_registers_skip_the_comm_bus_buffers(self):
         _, tests = generate_t9()

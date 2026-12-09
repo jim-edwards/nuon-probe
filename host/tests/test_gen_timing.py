@@ -143,6 +143,26 @@ class HazardObserveTest(unittest.TestCase):
         # regfile mem-write port conflict on the N501
         self.assertIn("add r21,r22\n\tnop\n\tnop\n\tmv_s #RESULTS+", block)
 
+    def test_observe_clears_the_word_at_m_first(self):
+        # the timed loop leaves the producer's value in memory; disc 1.2's
+        # store_load read it back at every distance
+        text = SAMPLE.replace('distances = [0, 2]', 'distances = [0, 2]\nobserve = "{c}"')
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "f.toml"
+            p.write_text(text)
+            asm, _ = generate_forms(load_forms(p), group=3)
+        observe = asm.split("_t3_alu_alu_d2:")[1].split("test_done")[0].split("_over:")[1]
+        self.assertIn("mv_s #0,r20\n\tst_s r20,(r19)\n\tmv_s #1,r20", observe)
+
+    def test_hazard_setup_and_after_packets(self):
+        forms = {f.name: f for f in load_forms(ROOT / "suite" / "forms" / "t3_hazards.toml")}
+        f = forms["addr_load_d0"]
+        self.assertEqual(f.packets, ["mv_s r18,{m}", "ld_s ({m}),{b}", "nop"])
+        self.assertIn("add #4,r18", f.setup)
+        asm, _ = generate_forms([f], group=3)
+        observe = asm.split("_over:")[1]
+        self.assertIn("st_s r23,(r18)", observe)
+
 
 @unittest.skipUnless(LLAMA.exists(), "VM Labs SDK not found")
 class BlobSizeTest(unittest.TestCase):

@@ -7,6 +7,7 @@ from nuonprobe.frames import RESULT, RUN_END, RUN_HEADER, Frame
 SUITE = {"hash": 77, "tests": [
     {"full_id": 0x00000000, "name": "consts", "values": ["a", "b"], "kind": "identity"},
     {"full_id": 0x01000002, "name": "loop", "values": ["t0"], "kind": "timing"},
+    {"full_id": 0x09000011, "name": "dtrom_ld_mpe1", "values": ["bytes", "crc"], "kind": "dump"},
 ]}
 
 
@@ -37,6 +38,17 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(r["tests"]["loop"]["values"],
                          {"excepsrc": 0x10, "pcexec": 0x20300040, "pcfetch": 0x20300050})
         self.assertEqual(r["tests"]["loop"]["derived"], {})
+
+    def test_failed_dump_reports_where_the_mpe_stopped_after_its_values(self):
+        r = results.build([frame(0, RESULT, [0x09000011, 1, 10000000, 256, 0xABCD, 0x40,
+                                             0x20300100, 0x20300104])], SUITE)
+        self.assertEqual(r["tests"]["dtrom_ld_mpe1"]["values"],
+                         {"bytes": 256, "crc": 0xABCD, "excepsrc": 0x40,
+                          "pcexec": 0x20300100, "pcfetch": 0x20300104})
+
+    def test_failed_dump_from_disc_1_2_has_only_its_values(self):
+        r = results.build([frame(0, RESULT, [0x09000011, 1, 10000000, 0, 0])], SUITE)
+        self.assertEqual(r["tests"]["dtrom_ld_mpe1"]["values"], {"bytes": 0, "crc": 0})
 
     def test_unknown_id_kept(self):
         r = results.build([frame(0, RESULT, [0x09000009, 0, 7, 1])], SUITE)

@@ -149,10 +149,16 @@ static void run_suite(void)
             if (t->kind == KIND_DUMP || (t->id >> 24) >= 5)
                 out_flush();
             status = mpe_run_test(t, result + 3, MAX_VALUES, t->timeout_us, &elapsed);
-            /* a dump reports how far it got even when it failed; any other
-               test that failed reports where its MPE stopped */
+            /* a dump reports how far it got even when it failed; any test
+               that failed reports where its MPE stopped, a dump after its
+               values */
             if (status == ST_OK || (t->kind == KIND_DUMP && status != ST_SKIPPED)) {
                 n = t->nvalues < MAX_VALUES ? t->nvalues : MAX_VALUES;
+                if ((status == ST_FAULT || status == ST_TIMEOUT) &&
+                    n + FAULT_VALUES <= MAX_VALUES) {
+                    mpe_fault_values(result + 3 + n);
+                    n += FAULT_VALUES;
+                }
             } else if (status == ST_FAULT || status == ST_TIMEOUT) {
                 mpe_fault_values(result + 3);
                 n = FAULT_VALUES;

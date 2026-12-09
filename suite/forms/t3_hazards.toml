@@ -30,13 +30,19 @@ producer = "ld_s ({m}),{b}"
 consumer = "add {b},{c}"
 distances = [0, 1, 2, 3, 4, 5, 6]
 
+# r18 points 4 bytes past {m}, at a 7; {m} points at a 0. Disc 1.1 had them
+# equal, and no nop after the load: the next repeat's mv_s followed it
+# straight away, which the N501 faults on.
 [[hazard]]
 name = "addr_load"
 observe = "{b}"
+setup = ["add #4,r18", "mv_s #7,r23", "st_s r23,(r18)"]
 producer = "mv_s r18,{m}"
 consumer = "ld_s ({m}),{b}"
+after = ["nop"]
 distances = [0, 1, 2, 3, 4, 5, 6]
 
+# {m} holds 0 before the observe run: 1 is the stored value, 0 the old one.
 [[hazard]]
 name = "store_load"
 observe = "{b}"

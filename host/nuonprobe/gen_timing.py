@@ -209,9 +209,11 @@ def load_forms(path):
     for h in data.get("hazard", []):
         for d in h["distances"]:
             forms.append(Form(f"{h['name']}_d{d}",
-                              [h["producer"]] + ["nop"] * d + [h["consumer"]],
+                              [h["producer"]] + ["nop"] * d + [h["consumer"]]
+                              + list(h.get("after", [])),
                               h.get("repeat", 16), h.get("loops", 1024),
-                              tuple(h.get("mpes", (0, 1, 2))), h.get("observe", "")))
+                              tuple(h.get("mpes", (0, 1, 2))), h.get("observe", ""),
+                              setup=tuple(h.get("setup", ()))))
     for w in data.get("sweep", []):
         forms += _sweep_forms(w)
     for d in data.get("dma", []):
@@ -313,8 +315,11 @@ def _timed_form(form):
         asm.short_stamp(12)
         if form.observe:
             # One untimed run from fresh registers: does the consumer see the
-            # producer's result, or the value from before it?
-            for line in _init(form.base):
+            # producer's result, or the value from before it? The word at
+            # {m} is cleared first: the timed loop left the producer's value
+            # there, and disc 1.2's store_load read it at every distance.
+            for line in ([f"mv_s #${form.base:08X},r19", "mv_s #0,r20", "st_s r20,(r19)"]
+                         + _init(form.base) + list(form.setup)):
                 asm(line)
             for packet in form.packets:
                 _packet(asm, packet)
@@ -583,7 +588,9 @@ DUMP_STAGE = 0x20100400
 DUMP_READ_CMD, DUMP_WRITE_CMD = 0x20100300, 0x20100340
 
 # (name, base, bytes, how it is read, MPEs). "ld" loads word by word;
-# "dma_main"/"dma_other" read with linear DMA on that bus.
+# "dma_main"/"dma_other" read with linear DMA on that bus; "dma_local" writes
+# straight from the MPE's own memory to the buffer, local memory being the
+# internal end of the DMA. Disc 1.2 found ld faults in the instruction ROM.
 DUMP_REGIONS = [
     ("irom_ld", 0x20200000, 0x10000, "ld", (0, 1, 2)),
     ("dtrom_ld", 0x20000000, 0x10000, "ld", (0, 1, 2)),
@@ -598,6 +605,10 @@ DUMP_REGIONS = [
     # check where it appears, and keeps the dumps short enough for video.
     ("flash", 0xF0000000, 0x10000, "dma_other", (1,)),
     ("sram0", 0x90000000, 0x10000, "dma_other", (1,)),
+    # The data ROM again, the other way: if it matches dtrom_ld, dma_local
+    # reads local memory faithfully.
+    ("dtrom_dma", 0x20000000, 0x4000, "dma_local", (0,)),
+    ("irom_dma", 0x20200000, 0x10000, "dma_local", (0, 1, 2)),
 ]
 
 
@@ -633,7 +644,11 @@ def _dump_test(base, size, method, fail_after=0):
             asm(line)
         top = asm.label("chunk")
         asm(f"{top}:")
-        if method == "ld":
+        if method == "dma_local":
+            asm(f"mv_s #${DUMP_WRITE_CMD + 8:08X},r16")
+            asm("st_s r19,(r16)")
+            asm(f"add #{DUMP_CHUNK_BYTES},r19")
+        elif method == "ld":
             word = asm.label("word")
             for line in (f"mv_s #${DUMP_STAGE:08X},r15", f"mv_s #{DUMP_CHUNK_BYTES // 4},r14",
                          f"{word}:", "ld_s (r19),r13", "nop", "st_s r13,(r15)", "add #4,r19",

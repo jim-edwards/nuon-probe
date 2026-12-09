@@ -61,14 +61,16 @@ If even a retail NUON disc stays on "Loading", unplug the player for a
 minute and try again.
 
 ```sh
-PYTHONPATH=host python3 -m nuonprobe capture --out results/2026-12-09-n501-v12 --seconds 1200
+PYTHONPATH=host python3 -m nuonprobe capture --out results/RUN --seconds 900
 ```
 
 With power commands in `lab.toml`, `--power-cycle` switches the player off
 and on for you. The suite itself takes about three minutes after launch.
 The dumps then go out on the screen as well as S/PDIF, which takes a few
 minutes more: the run is over when the third status row says `done` and
-the fourth `monitor: waiting`.
+the fourth `monitor: waiting`. Disc 1.2 took nine minutes from launch;
+900 seconds leaves room for the loading screen. Stopping `ffmpeg` and
+`arecord` with SIGINT once the run is over leaves both files complete.
 
 Then decode the run:
 

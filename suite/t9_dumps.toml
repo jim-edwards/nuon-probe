@@ -12,13 +12,5 @@ risk = 9
 values = ["bytes", "crc"]
 params = { base = 0x80000000, size = 0x10000 }
 
-[[test]]
-id = 1
-name = "bios_ram"
-group = 9
-mpe = "self"
-entry = "_t_self_dump_bios_ram"
-kind = "dump"
-risk = 9
-values = ["bytes", "crc"]
-params = { base = 0x80760000, size = 0xA0000 }
+# bios_ram (id 1, 640 KB from 80760000) came back whole from disc 1.1 and
+# matched BIOS 1.3.52; it is left out to save three minutes of video.
