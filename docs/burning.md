@@ -69,7 +69,10 @@ and on for you. The suite itself takes about three minutes after launch.
 The dumps then go out on the screen as well as S/PDIF, which takes a few
 minutes more: the run is over when the third status row says `done` and
 the fourth `monitor: waiting`. Disc 1.2 took nine minutes from launch;
-900 seconds leaves room for the loading screen. Stopping `ffmpeg` and
+900 seconds leaves room for the loading screen. While it runs, the
+capture writes `preview.jpg` beside the recording once a second: the
+capture holds the video device, so that is the way to watch the screen.
+Do not seek into `video.mkv` while it is being written. Stopping `ffmpeg` and
 `arecord` with SIGINT once the run is over leaves both files complete.
 
 Then decode the run:

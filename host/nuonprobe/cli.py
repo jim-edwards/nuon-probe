@@ -42,9 +42,14 @@ def capture(lab, out, seconds, power_cycle=False):
          "-r", str(audio.get("rate", 48000)), "-t", "raw", "-d", str(seconds),
          str(out / "spdif.raw")])]
     if video.get("device"):
+        # preview.jpg is the screen as of the last second or so: the capture
+        # holds the video device, so nothing else can show the player.
         procs.append(subprocess.Popen(
             ["ffmpeg", "-v", "error", "-y", "-f", "v4l2", *shlex.split(video.get("input_args", "")),
-             "-i", video["device"], "-t", str(seconds), "-c:v", "ffv1", str(out / "video.mkv")]))
+             "-i", video["device"], "-t", str(seconds), "-c:v", "ffv1", str(out / "video.mkv"),
+             "-t", str(seconds), "-vf", "fps=1", "-update", "1", "-q:v", "3",
+             str(out / "preview.jpg")]))
+        print(f"live preview: {out / 'preview.jpg'}", flush=True)
     if power_cycle and power.get("on"):
         subprocess.run(power["on"], shell=True, check=True)
     for p in procs:
