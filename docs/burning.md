@@ -61,12 +61,14 @@ If even a retail NUON disc stays on "Loading", unplug the player for a
 minute and try again.
 
 ```sh
-PYTHONPATH=host python3 -m nuonprobe capture --out results/2026-12-08-n501-1 --seconds 900
+PYTHONPATH=host python3 -m nuonprobe capture --out results/2026-12-09-n501-v12 --seconds 1200
 ```
 
 With power commands in `lab.toml`, `--power-cycle` switches the player off
-and on for you. The full suite takes a few minutes. The dumps add about 15
-seconds of audio at the end.
+and on for you. The suite itself takes about three minutes after launch.
+The dumps then go out on the screen as well as S/PDIF, which takes a few
+minutes more: the run is over when the third status row says `done` and
+the fourth `monitor: waiting`.
 
 Then decode the run:
 
@@ -108,4 +110,11 @@ Holding the **NUON** button instead goes straight to the monitor.
 ## If S/PDIF is not bit-exact
 
 `decode` reports `spdif: not_exact` and falls back to the video pages for
-results. Dumps are not on the screen by default.
+results and dumps. The player build puts the dumps on the screen too; the
+emulator build does not, since it would take too long there.
+
+On the N501 so far the stream arrives through a sample-rate converter
+running at 1:1: every sample is an interpolation of its neighbours, with a
+delay that drifts from burst to burst. That cannot be undone exactly. A
+receiver that locks to the incoming S/PDIF clock, rather than resampling
+to its own, should fix it.

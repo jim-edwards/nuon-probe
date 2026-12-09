@@ -22,7 +22,8 @@ It runs about 500 tests across all of the chip's processors:
   BIOS memory.
 
 Results stream out as checksummed frames over S/PDIF, with a copy as cell
-pages on component video. When the suite finishes, a resident monitor
+pages on component video. The player build also puts the dumps on the
+screen, since S/PDIF has not yet arrived bit-exact. When the suite finishes, a resident monitor
 waits for a link adapter on controller port 1, so later tests can be
 uploaded instead of burned ([docs/link.md](docs/link.md)).
 
@@ -33,9 +34,16 @@ decoding a run. In short:
 
 ```sh
 make disc && make check
-PYTHONPATH=host python3 -m nuonprobe capture --out results/RUN --seconds 900
+PYTHONPATH=host python3 -m nuonprobe capture --out results/RUN --seconds 1200
 PYTHONPATH=host python3 -m nuonprobe decode results/RUN
 ```
+
+## Results
+
+Each hardware run has a report in [docs/results](docs/results), with the
+decoded results beside it. The findings that matter for an emulator are
+collected on the MAME fork's wiki:
+[Hardware Tests](https://github.com/jim-edwards/mame/wiki/Hardware-Tests).
 
 ## Layout
 
