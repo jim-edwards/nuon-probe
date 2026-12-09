@@ -139,6 +139,9 @@ class HazardObserveTest(unittest.TestCase):
         self.assertEqual(hazard["values"][-1], "observed")
         block = asm.split("_t3_alu_alu_d2:")[1].split("test_done")[0]
         self.assertTrue(block.rstrip().endswith("st_s r22,(r1)"))
+        # never an mv_s straight after the consumer: after a load that is a
+        # regfile mem-write port conflict on the N501
+        self.assertIn("add r21,r22\n\tnop\n\tnop\n\tmv_s #RESULTS+", block)
 
 
 @unittest.skipUnless(LLAMA.exists(), "VM Labs SDK not found")

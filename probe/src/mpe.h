@@ -39,8 +39,9 @@ extern u32 current_test_id;
 /* Free MPEs 0-2 for tests (shuts the media MPE down). */
 void mpe_setup(void);
 
-/* The dump buffer mpe_setup found room for, in bytes; 0 if none. */
-u32 mpe_dump_buffer_size(void);
+/* The address of the dump buffer mpe_setup found room for, and its size in
+   bytes; 0 and 0 if none. */
+u32 mpe_dump_buffer(u32 *size);
 
 /* Run one test. Fills values (at most max_values) when it returns ST_OK,
    and the time it took in microseconds, as the BIOS clock tells it. */

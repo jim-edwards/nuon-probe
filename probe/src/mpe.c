@@ -34,10 +34,11 @@
 /* Give a partner this long to reach its loop before the test starts. */
 #define PARTNER_START_US 2000
 
-/* Dump tests copy into a buffer in system RAM, described to them by a
-   parameter block in their data RAM: {buffer, size}. A test copies no more
-   than the buffer holds. The N501 had no room for 2 MB, so the runner
-   halves the request until it fits. */
+/* Dump tests copy into a buffer described to them by a parameter block in
+   their data RAM: {buffer, size}. A test copies no more than the buffer
+   holds, over the Other Bus into system RAM or the Main Bus into SDRAM.
+   The N501's BIOS gave no system RAM at any size, so the runner halves the
+   request until it fits, in system RAM and then in SDRAM. */
 #define DUMP_PARAMS  0x20100F00
 #define DUMP_BUF_MAX 0x200000
 #define DUMP_BUF_MIN 0x10000
@@ -63,6 +64,19 @@ static u32 *values_buf;
 /* Poll a running test this often, so the polling barely disturbs it. */
 #define POLL_INTERVAL_US 1000
 
+static u32 *alloc_dump_buf(int pool)
+{
+    u32 *buf;
+
+    for (dump_buf_size = DUMP_BUF_MAX; dump_buf_size >= DUMP_BUF_MIN; dump_buf_size /= 2) {
+        buf = _MemAlloc(dump_buf_size, 256, pool);
+        if (buf)
+            return buf;
+    }
+    dump_buf_size = 0;
+    return 0;
+}
+
 void mpe_setup(void)
 {
     int n;
@@ -73,13 +87,9 @@ void mpe_setup(void)
 
     done_buf = _MemAlloc(128, 128, kMemSDRAM);
     values_buf = _MemAlloc(DTRAM_SIZE + 128, 128, kMemSDRAM);
-    for (dump_buf_size = DUMP_BUF_MAX; dump_buf_size >= DUMP_BUF_MIN; dump_buf_size /= 2) {
-        dump_buf = _MemAlloc(dump_buf_size, 256, kMemSysRam);
-        if (dump_buf)
-            break;
-    }
+    dump_buf = alloc_dump_buf(kMemSysRam);
     if (!dump_buf)
-        dump_buf_size = 0;
+        dump_buf = alloc_dump_buf(kMemSDRAM);
     dump_params[0] = (u32)dump_buf;
     dump_params[1] = dump_buf_size;
     /* MPELoad copies these by DMA, so they must be in memory, not the cache */
@@ -88,9 +98,10 @@ void mpe_setup(void)
         _DCacheSyncRegion(dump_buf, dump_buf + dump_buf_size / 4);
 }
 
-u32 mpe_dump_buffer_size(void)
+u32 mpe_dump_buffer(u32 *size)
 {
-    return dump_buf_size;
+    *size = dump_buf_size;
+    return (u32)dump_buf;
 }
 
 void mpe_fault_values(u32 *values)

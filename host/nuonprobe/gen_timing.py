@@ -225,12 +225,16 @@ def _sweep_forms(w):
     forms = []
     for region in w["regions"]:
         for stride in w["strides"]:
+            # The address wraps once per loop, so one loop's loads must stay
+            # inside the region (disc 1.0 swept 64 loads at any stride, and a
+            # 256-byte region at stride 128 covered 8 KB). The work stays at
+            # 64 x 64 loads: a run that misses on every load must still fit in
+            # the video counter's ~33 ms wrap.
+            repeat = max(1, min(w.get("repeat", 64), region // stride))
             forms.append(Form(
                 f"{w['name']}_r{region}_s{stride}",
                 ["ld_s ({m}),{b}", f"add #{stride},{{m}}"],
-                # 64 loops: a run that misses on every load must still fit in
-                # the video counter's ~33 ms wrap
-                w.get("repeat", 64), w.get("loops", 64), tuple(w.get("mpes", (0,))),
+                repeat, w.get("loops", 64) * 64 // repeat, tuple(w.get("mpes", (0,))),
                 base=w["base"],
                 per_loop=("sub r18,{m}", f"and #${region - 1:08X},{{m}}", "add r18,{m}")))
     return forms
@@ -314,6 +318,11 @@ def _timed_form(form):
                 asm(line)
             for packet in form.packets:
                 _packet(asm, packet)
+            # The store starts with an mv_s. Straight after a load, the
+            # load's register write and the mv_s's land on the same tick:
+            # the N501 raises a regfile mem-write port conflict.
+            asm("nop")
+            asm("nop")
             asm.store(REGS.get(form.observe, form.observe), len(TIMING_VALUES))
         for line in form.teardown:
             asm(line)
@@ -625,12 +634,23 @@ def _dump_test(base, size, method, fail_after=0):
                 asm(line)
         asm(f"mv_s #${DUMP_WRITE_CMD + 4:08X},r16")
         asm("st_s r18,(r16)")
-        _dma_wait(asm, "odmactl")
-        asm("st_s r17,odmacptr")
-        act = asm.label("act")
-        for line in (f"{act}:", "ld_s odmactl,r13", "nop", "and #$F,r13", f"bra ne,{act},nop",
-                     f"add #{DUMP_CHUNK_BYTES},r18", f"add #{DUMP_CHUNK_BYTES},r11"):
-            asm(line)
+        # system RAM ($8xxxxxxx) is on the Other Bus, SDRAM on the Main Bus
+        other, wrote = asm.label("odma"), asm.label("wrote")
+        asm("btst #31,r18")
+        asm(f"bra ne,{other},nop")
+        for ctl, ptr in (("mdmactl", "mdmacptr"), ("odmactl", "odmacptr")):
+            if ctl == "odmactl":
+                asm(f"{other}:")
+            _dma_wait(asm, ctl)
+            asm(f"st_s r17,{ptr}")
+            act = asm.label("act")
+            for line in (f"{act}:", f"ld_s {ctl},r13", "nop", "and #$F,r13", f"bra ne,{act},nop"):
+                asm(line)
+            if ctl == "mdmactl":
+                asm(f"bra {wrote},nop")
+        asm(f"{wrote}:")
+        asm(f"add #{DUMP_CHUNK_BYTES},r18")
+        asm(f"add #{DUMP_CHUNK_BYTES},r11")
         asm.store("r11", 0)
         if fail_after:
             # Emulator-only: stop as a fault would, without the done marker.

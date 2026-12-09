@@ -195,8 +195,12 @@ int main(void)
 
     monitor_first = skip_menu();
     mpe_setup();
-    msprintf(line, "dump buffer %ld KB", (long)(mpe_dump_buffer_size() / 1024));
-    out_log(line);
+    {
+        u32 size, at = mpe_dump_buffer(&size);
+
+        msprintf(line, "dump buffer %ld KB at %08lx", (long)(size / 1024), (long)at);
+        out_log(line);
+    }
 #ifndef PROBE_NUANCE
     /* The N501's S/PDIF did not arrive bit-exact, so the dumps go on the
        screen as well. The emulator build would take too long to show them. */

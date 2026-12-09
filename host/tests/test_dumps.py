@@ -59,6 +59,13 @@ class GenerateTest(unittest.TestCase):
         self.assertIn("cmp r14,r12", block)
         self.assertIn("mv_s r14,r12", block)
 
+    def test_writes_sdram_over_the_main_bus(self):
+        asm, _ = generate_t9()
+        block = asm.split("_t9_irom_ld:")[1].split("_end:")[0]
+        self.assertIn("btst #31,r18", block)
+        self.assertIn("st_s r17,mdmacptr", block)
+        self.assertIn("st_s r17,odmacptr", block)
+
     @unittest.skipUnless(LLAMA.exists(), "VM Labs SDK not found")
     def test_generated_source_assembles(self):
         asm, _ = generate_t9()

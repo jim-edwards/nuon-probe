@@ -57,3 +57,40 @@ observe = "r28"  # first element of {vb}
 producer = "ld_v ({m}),{va}"
 consumer = "add_sv {va},{vb}"
 distances = [0, 1, 2, 3, 4, 5, 6]
+
+# Disc 1.0: a load followed in the very next packet by an mv_s halts the MPE
+# with excepsrc bit 4, regfile mem-write port conflict. These map which
+# pairs conflict. Each loop repeats producer, nops, consumer, so every
+# consumer is also followed straight away by the next producer: an mv_s
+# before a load, which is harmless.
+
+[[hazard]]
+name = "load_mv"
+producer = "ld_s ({m}),{b}"
+consumer = "mv_s #1,{c}"
+distances = [0, 1, 2]
+
+[[hazard]]
+name = "vec_load_mv"
+producer = "ld_v ({m}),{va}"
+consumer = "mv_s #1,{c}"
+distances = [0, 1, 2]
+
+[[hazard]]
+name = "ctl_load_mv"
+producer = "ld_s rx,{b}"
+consumer = "mv_s #1,{c}"
+distances = [0, 1]
+
+# Controls: no register write follows the load on the same tick.
+[[hazard]]
+name = "load_load"
+producer = "ld_s ({m}),{b}"
+consumer = "ld_s ({m}),{c}"
+distances = [0]
+
+[[hazard]]
+name = "load_ctl_store"
+producer = "ld_s ({m}),{b}"
+consumer = "st_s {a},rx"
+distances = [0]

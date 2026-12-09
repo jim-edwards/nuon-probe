@@ -74,9 +74,15 @@ class LoopBudgetTest(unittest.TestCase):
     """Runs that miss or move a lot of data must stay under the video
     counter's ~33 ms wrap."""
 
-    def test_sweeps_use_64_loops(self):
+    def test_sweeps_do_64_by_64_loads(self):
         for f in load(SWEEP)[:4]:
-            self.assertEqual(f.loops, 64, f.name)
+            self.assertEqual(f.repeat * f.loops, 64 * 64, f.name)
+
+    def test_one_loop_stays_inside_its_region(self):
+        # the address wraps once per loop: 256 bytes at stride 64 is 4 loads
+        small, large = load(SWEEP)[1], load(SWEEP)[3]
+        self.assertEqual((small.repeat, small.loops), (4, 1024))
+        self.assertEqual((large.repeat, large.loops), (64, 64))
 
     def test_long_dmas_use_fewer_loops(self):
         text = SWEEP + '\n[[dma]]\nname = "o255"\nbus = "other"\nread = true\nlongs = 255\n' \
