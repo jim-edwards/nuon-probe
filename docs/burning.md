@@ -15,9 +15,29 @@ builds (`NUANCE_DIR=` defaults to `~/NuanceResurrection`).
 
 ## Burn
 
-Burn `build/NUON.CD` alone to a CD-R or CD-RW, as an ISO 9660 disc, in
-**track-at-once** mode. Do not use disc-at-once, session-at-once or raw. The
-Samsung N501, N504 and N505 boot such discs.
+The N501 is fussy about CD-Rs. What worked:
+
+- **Padding:** put about 300 MB of large files whose names sort before
+  `NUON.CD` on the disc, and one after it, so the player's drive is up to
+  speed by the time it reaches `NUON.CD`. Without padding the N501 ejected
+  the disc.
+- **8x or slower.** Discs burned at 16x and 24x stuck on "Loading" for
+  good. The homebrew notes in `burnme10.txt` say the same.
+- ISO 9660 level 1, single session, closed.
+
+```sh
+mkdir pad && cp build/NUON.CD pad/
+for n in AAPAD1 AAPAD2 AAPAD3 ZZPAD1; do head -c 104857600 /dev/urandom > pad/$n.DAT; done
+genisoimage -o probe.iso -V NUON_PROBE -iso-level 1 pad
+xorriso -as cdrecord -v dev=/dev/sr0 speed=8 -sao probe.iso
+```
+
+A drive may list 24x as its slowest speed and still accept `speed=8`. Try
+it with `-dummy` first and watch the speed it reports.
+
+To check the burn, extract `NUON.CD` with `xorriso -osirrox on -indev
+/dev/sr0 -extract /NUON.CD check.cd`, compare it with `build/NUON.CD`, and
+run `xorriso -indev /dev/sr0 -check_media --`.
 
 ## Connect
 
@@ -31,7 +51,14 @@ Copy `lab.toml.example` to `lab.toml` and fill in the devices.
 
 ## Run
 
-Start the capture first, then power the player on with the disc in:
+Close anything else using the capture devices first (OBS holds both the
+video device and, through PipeWire, the S/PDIF receiver). Start the
+capture, then power the player on with the disc in.
+
+The player shows "Loading" for a minute or two, then a warning that the
+disc is not certified. Press **A** (or Enter on the remote) to launch it.
+If even a retail NUON disc stays on "Loading", unplug the player for a
+minute and try again.
 
 ```sh
 PYTHONPATH=host python3 -m nuonprobe capture --out results/2026-12-08-n501-1 --seconds 900
