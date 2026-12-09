@@ -149,9 +149,14 @@ static void run_suite(void)
             if (t->kind == KIND_DUMP || (t->id >> 24) >= 5)
                 out_flush();
             status = mpe_run_test(t, result + 3, MAX_VALUES, t->timeout_us, &elapsed);
-            /* a dump reports how far it got even when it failed */
-            if (status == ST_OK || (t->kind == KIND_DUMP && status != ST_SKIPPED))
+            /* a dump reports how far it got even when it failed; any other
+               test that failed reports where its MPE stopped */
+            if (status == ST_OK || (t->kind == KIND_DUMP && status != ST_SKIPPED)) {
                 n = t->nvalues < MAX_VALUES ? t->nvalues : MAX_VALUES;
+            } else if (status == ST_FAULT || status == ST_TIMEOUT) {
+                mpe_fault_values(result + 3);
+                n = FAULT_VALUES;
+            }
         }
         if (status == ST_SKIPPED)
             skipped++;
@@ -190,6 +195,13 @@ int main(void)
 
     monitor_first = skip_menu();
     mpe_setup();
+    msprintf(line, "dump buffer %ld KB", (long)(mpe_dump_buffer_size() / 1024));
+    out_log(line);
+#ifndef PROBE_NUANCE
+    /* The N501's S/PDIF did not arrive bit-exact, so the dumps go on the
+       screen as well. The emulator build would take too long to show them. */
+    out_set_video_dumps(1);
+#endif
     if (!monitor_first)
         run_suite();
     monitor_run();

@@ -24,6 +24,8 @@
 #define DONE_MAGIC 0x444F4E45
 #define EXCEPSRC   0x20500010
 #define EXCEPCLR   0x20500020
+#define PCFETCH    0x20500050
+#define PCEXEC     0x20500070
 #define COMMRECV3  0x2050081C /* reading it clears the receive buffer */
 #define INTCLR     0x205000E0
 #define INTCTL     0x205000F0
@@ -33,14 +35,19 @@
 #define PARTNER_START_US 2000
 
 /* Dump tests copy into a buffer in system RAM, described to them by a
-   parameter block in their data RAM: {buffer, size}. */
-#define DUMP_PARAMS   0x20100F00
-#define DUMP_BUF_SIZE 0x200000
-#define CHUNK_WORDS   (FRAME_MAX_PAYLOAD - 2)
+   parameter block in their data RAM: {buffer, size}. A test copies no more
+   than the buffer holds. The N501 had no room for 2 MB, so the runner
+   halves the request until it fits. */
+#define DUMP_PARAMS  0x20100F00
+#define DUMP_BUF_MAX 0x200000
+#define DUMP_BUF_MIN 0x10000
+#define CHUNK_WORDS  (FRAME_MAX_PAYLOAD - 2)
 
 static int owned[4];
 static u32 zeros[DTRAM_SIZE / 4];
 static u32 *dump_buf;
+static u32 dump_buf_size;
+static u32 fault_values[FAULT_VALUES];
 static u32 dump_params[4] __attribute__((aligned(128)));
 u32 current_test_id;
 
@@ -66,13 +73,32 @@ void mpe_setup(void)
 
     done_buf = _MemAlloc(128, 128, kMemSDRAM);
     values_buf = _MemAlloc(DTRAM_SIZE + 128, 128, kMemSDRAM);
-    dump_buf = _MemAlloc(DUMP_BUF_SIZE, 256, kMemSysRam);
+    for (dump_buf_size = DUMP_BUF_MAX; dump_buf_size >= DUMP_BUF_MIN; dump_buf_size /= 2) {
+        dump_buf = _MemAlloc(dump_buf_size, 256, kMemSysRam);
+        if (dump_buf)
+            break;
+    }
+    if (!dump_buf)
+        dump_buf_size = 0;
     dump_params[0] = (u32)dump_buf;
-    dump_params[1] = dump_buf ? DUMP_BUF_SIZE : 0;
+    dump_params[1] = dump_buf_size;
     /* MPELoad copies these by DMA, so they must be in memory, not the cache */
     _DCacheSyncRegion(dump_params, dump_params + 4);
     if (dump_buf)
-        _DCacheSyncRegion(dump_buf, dump_buf + DUMP_BUF_SIZE / 4);
+        _DCacheSyncRegion(dump_buf, dump_buf + dump_buf_size / 4);
+}
+
+u32 mpe_dump_buffer_size(void)
+{
+    return dump_buf_size;
+}
+
+void mpe_fault_values(u32 *values)
+{
+    int i;
+
+    for (i = 0; i < FAULT_VALUES; i++)
+        values[i] = fault_values[i];
 }
 
 u32 mpe_emit_dump(u32 id, const u32 *data, u32 bytes)
@@ -140,7 +166,7 @@ static void finish_dump(const suite_entry *t, u32 *values)
     CopyFromMPE(t->mpe, values_buf, (void *)DTRAM_BASE, 4);
     _DCacheInvalidateRegion(values_buf, values_buf + 32);
     bytes = values_buf[0] & ~3UL;
-    if (!dump_buf || bytes > DUMP_BUF_SIZE)
+    if (!dump_buf || bytes > dump_buf_size)
         bytes = 0;
     if (bytes)
         _DCacheInvalidateRegion(dump_buf, dump_buf + bytes / 4);
@@ -215,7 +241,10 @@ static int run_on_mpe(const suite_entry *t, u32 *values, int max_values, u32 tim
 
             *elapsed_us = now_us() - t0;
             _MPEStop(m);
-            status = _MPEReadRegister(m, (void *)EXCEPSRC) ? ST_FAULT : ST_TIMEOUT;
+            fault_values[0] = _MPEReadRegister(m, (void *)EXCEPSRC);
+            fault_values[1] = _MPEReadRegister(m, (void *)PCEXEC);
+            fault_values[2] = _MPEReadRegister(m, (void *)PCFETCH);
+            status = fault_values[0] ? ST_FAULT : ST_TIMEOUT;
             quiet(m);
             return status;
         }

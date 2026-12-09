@@ -78,13 +78,23 @@ class Asm:
             self.comm_read(target, reg, "r10")
             self.store("r10", index + i)
 
-    def short_stamp(self, index):
-        """Four values from index on: vcnt, hcnt, vcnt again, timer1."""
+    def short_stamp(self, index, hold=False):
+        """Four values from index on: vcnt, hcnt, vcnt again, timer1. With
+        hold they stay in HOLD_REGS until store_held: on MPE 0 the data cache
+        keeps its lines in data RAM, over RESULTS, so a timed loop that
+        misses would overwrite a stamp stored before it."""
         reads = [(COMM_VDG, VID_VCNT), (COMM_VDG, VID_HCNT), (COMM_VDG, VID_VCNT),
                  (COMM_MISCIO, IO_TIMER1)]
         for i, (target, reg) in enumerate(reads):
             self.comm_read(target, reg, "r10")
-            self.store("r10", index + i)
+            if hold:
+                self(f"mv_s r10,{HOLD_REGS[i]}")
+            else:
+                self.store("r10", index + i)
+
+    def store_held(self, index):
+        for i, reg in enumerate(HOLD_REGS):
+            self.store(reg, index + i)
 
     def loop(self, count):
         top = self.label("loop")
@@ -144,9 +154,11 @@ TIMING_FIELDS = ["vcnt", "hcnt", "vcnt2", "timer1"]
 TIMING_VALUES = [f"{s}_{f}" for s in ("body_a", "body_b", "over_a", "over_b")
                  for f in TIMING_FIELDS]
 
-# Placeholders in packet text. The harness itself uses r1, r4-r10 and r12.
+# Placeholders in packet text. The harness itself uses r1, r4-r10 and r12,
+# and a timed form holds its first stamp in HOLD_REGS.
 REGS = {"{a}": "r20", "{b}": "r21", "{c}": "r22", "{d}": "r23", "{m}": "r19",
         "{va}": "v6", "{vb}": "v7"}
+HOLD_REGS = ("r0", "r2", "r3", "r11")
 SCRATCH = 0x20100800  # data RAM the tests may load from and store to
 
 
@@ -274,7 +286,7 @@ def _timed_form(form):
     def body(asm):
         for line in _init(form.base) + list(form.setup):
             asm(line)
-        asm.short_stamp(0)
+        asm.short_stamp(0, hold=True)
         asm(f"mv_s #{form.loops},r12")
         asm(f"{asm.entry}_body:")
         for _ in range(form.repeat):
@@ -285,6 +297,7 @@ def _timed_form(form):
         asm("sub #1,r12")
         asm(f"bra ne,{asm.entry}_body,nop")
         asm.short_stamp(4)
+        asm.store_held(0)
         # the overhead: the same loop without the repeated packets
         asm.short_stamp(8)
         asm(f"mv_s #{form.loops},r12")
@@ -554,10 +567,11 @@ DUMP_REGIONS = [
     ("ctlreg_lo", 0x20500000, 0x800, "ld", (1,)),
     ("ctlreg_hi", 0x20500900, 0x700, "ld", (1,)),
     ("irom_dma_mpe2", 0x21200000, 0x10000, "dma_main", (1,)),
-    ("flash", 0xF0000000, 0x200000, "dma_other", (1,)),
+    # The whole flash is already dumped from the chip; 64 KB is enough to
+    # check where it appears, and keeps the dumps short enough for video.
+    ("flash", 0xF0000000, 0x10000, "dma_other", (1,)),
     ("sram0", 0x90000000, 0x10000, "dma_other", (1,)),
 ]
-DUMP_BUFFER_BYTES = max(r[2] for r in DUMP_REGIONS)
 
 
 def _dma_wait(asm, ctl):
@@ -569,13 +583,18 @@ def _dma_wait(asm, ctl):
 
 def _dump_test(base, size, method, fail_after=0):
     """Copy a region 256 bytes at a time into data RAM, then with Other Bus
-    DMA into the runner's buffer, counting bytes done at RESULTS."""
+    DMA into the runner's buffer, counting bytes done at RESULTS. It stops
+    at the end of the buffer if that comes first."""
     def body(asm):
         rd_flags = (DUMP_CHUNK_BYTES // 4) << 16 | DMA_READ
         wr_flags = (DUMP_CHUNK_BYTES // 4) << 16
+        fits = asm.label("fits")
         for line in (f"mv_s #${DUMP_PARAMS:08X},r1", "ld_s (r1),r18", "nop",
+                     f"mv_s #${DUMP_PARAMS + 4:08X},r1", "ld_s (r1),r14", "nop",
+                     f"lsr #{DUMP_CHUNK_BYTES.bit_length() - 1},r14",
                      f"mv_s #${base:08X},r19", "mv_s #0,r11",
                      f"mv_s #{size // DUMP_CHUNK_BYTES},r12",
+                     "cmp r14,r12", f"bra le,{fits},nop", "mv_s r14,r12", f"{fits}:",
                      f"mv_s #${DUMP_WRITE_CMD:08X},r17",
                      f"mv_s #${wr_flags:08X},r13", "st_s r13,(r17)",
                      f"mv_s #${DUMP_WRITE_CMD + 8:08X},r16", f"mv_s #${DUMP_STAGE:08X},r13",

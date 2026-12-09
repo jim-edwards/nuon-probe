@@ -78,6 +78,16 @@ class GenTimingTest(unittest.TestCase):
         over = body.split("_over")[1].split("\n")
         self.assertEqual(over[1].strip(), "sub #1,r12")
 
+    def test_first_stamp_is_stored_after_the_loop(self):
+        # MPE 0's data cache keeps its lines over RESULTS, so a stamp stored
+        # before a loop that misses would be overwritten.
+        asm, _ = generate_forms(forms()[:1], group=2)
+        body = asm.split("_t2_add_rr:")[1]
+        before, after = body.split("_t2_add_rr_body:", 1)
+        self.assertNotIn("mv_s #RESULTS+0,r1", before)
+        self.assertIn("mv_s r10,r0", before)
+        self.assertIn("mv_s #RESULTS+0,r1\n\tst_s r0,(r1)", after)
+
     @unittest.skipUnless(LLAMA.exists(), "VM Labs SDK not found")
     def test_generated_source_assembles(self):
         asm, _ = generate_forms(forms(), group=2)

@@ -53,6 +53,12 @@ class GenerateTest(unittest.TestCase):
         self.assertLessEqual(lo["base"] + lo["size"], 0x20500800)
         self.assertGreaterEqual(hi["base"], 0x20500900)
 
+    def test_copies_no_more_than_the_buffer_holds(self):
+        asm, _ = generate_t9()
+        block = asm.split("_t9_irom_ld:")[1].split("_chunk")[0]
+        self.assertIn("cmp r14,r12", block)
+        self.assertIn("mv_s r14,r12", block)
+
     @unittest.skipUnless(LLAMA.exists(), "VM Labs SDK not found")
     def test_generated_source_assembles(self):
         asm, _ = generate_t9()

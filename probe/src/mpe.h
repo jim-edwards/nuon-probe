@@ -39,10 +39,18 @@ extern u32 current_test_id;
 /* Free MPEs 0-2 for tests (shuts the media MPE down). */
 void mpe_setup(void);
 
+/* The dump buffer mpe_setup found room for, in bytes; 0 if none. */
+u32 mpe_dump_buffer_size(void);
+
 /* Run one test. Fills values (at most max_values) when it returns ST_OK,
    and the time it took in microseconds, as the BIOS clock tells it. */
 int mpe_run_test(const suite_entry *t, u32 *values, int max_values, u32 timeout_us,
                  u32 *elapsed_us);
+
+/* After ST_FAULT or ST_TIMEOUT: the stopped MPE's excepsrc, pcexec and
+   pcfetch, in that order. */
+#define FAULT_VALUES 3
+void mpe_fault_values(u32 *values);
 
 /* Send bytes of data as DUMP_CHUNK frames for test id; returns their CRC. */
 u32 mpe_emit_dump(u32 id, const u32 *data, u32 bytes);

@@ -31,6 +31,13 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(r["tests"]["loop"]["values"], {})
         self.assertEqual(r["run_end"], {"sent": 2, "skipped": 0})
 
+    def test_fault_reports_where_the_mpe_stopped(self):
+        r = results.build([frame(0, RESULT, [0x01000002, 1, 2000000, 0x10, 0x20300040,
+                                             0x20300050])], SUITE)
+        self.assertEqual(r["tests"]["loop"]["values"],
+                         {"excepsrc": 0x10, "pcexec": 0x20300040, "pcfetch": 0x20300050})
+        self.assertEqual(r["tests"]["loop"]["derived"], {})
+
     def test_unknown_id_kept(self):
         r = results.build([frame(0, RESULT, [0x09000009, 0, 7, 1])], SUITE)
         self.assertEqual(r["tests"]["unknown_09000009"]["values"], {"v0": 1})

@@ -9,6 +9,9 @@ import struct
 from .frames import DUMP_CHUNK, LOG, RESULT, RUN_END, RUN_HEADER
 
 STATUS = {0: "ok", 1: "fault", 2: "skipped", 3: "timeout"}
+# What a test that faulted or timed out reports instead of its values
+# (from disc 1.1): where its MPE stopped.
+FAULT_VALUES = ["excepsrc", "pcexec", "pcfetch"]
 
 
 def build(frames, suite):
@@ -26,12 +29,16 @@ def build(frames, suite):
                 name, names = test["name"], test["values"]
             else:
                 name, names = f"unknown_{full_id:08x}", []
+            failed = STATUS.get(status) in ("fault", "timeout")
+            if failed and (not test or test.get("kind") != "dump"):
+                names = FAULT_VALUES
             names = names + [f"v{i}" for i in range(len(names), len(values))]
+            named = dict(zip(names, values))
             r["tests"][name] = {"id": full_id,
                                 "status": STATUS.get(status, f"status_{status}"),
                                 "elapsed_us": elapsed,
-                                "values": dict(zip(names, values)),
-                                "derived": _derive(test, dict(zip(names, values)))}
+                                "values": named,
+                                "derived": {} if failed else _derive(test, named)}
         elif f.type == LOG:
             text = struct.pack(f">{len(f.payload)}I", *f.payload)
             r["log"].append(text.rstrip(b"\0").decode("ascii", "replace"))
