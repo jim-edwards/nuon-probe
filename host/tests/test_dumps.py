@@ -51,8 +51,8 @@ class GenerateTest(unittest.TestCase):
         self.assertEqual(ids["irom_dma_mpe1"], 16 + 10 * 4 + 1)
         for t in tests:
             self.assertEqual(t["risk"], 9)
-            if t["name"].startswith("pixdma_"):
-                # disc 1.8's pixel DMA runs after every dump, on MPE 2
+            if t["name"].startswith(("pixdma_", "pixmap_")):
+                # discs 1.8 and 1.9: pixel DMA, after every dump, on MPE 2
                 self.assertEqual((t["kind"], t["mpe"]), ("functional", 2))
                 self.assertGreaterEqual(t["id"], 0x200)
                 continue

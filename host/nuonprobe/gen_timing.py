@@ -1390,8 +1390,9 @@ def _dump_test(base, size, method, fail_after=0):
 # two pixel DMAs, and reports the 1 KB (or, for reads, what arrived).
 PIXDMA_SRC = SCRATCH              # pixels to write, in data RAM
 PIXDMA_PATTERN = SCRATCH          # for reads: the 1 KB written to SDRAM first
-PIXDMA_CMD = 0x20100400
-PIXDMA_ZERO = 0x20100440
+# above every results area (a 512-pixel map's results reach $20100810)
+PIXDMA_CMD = 0x20100E00
+PIXDMA_ZERO = 0x20100E40
 DMA_DUP = 1 << 26
 # (name, mode bits, xsize (pixels / 8), x, y, xlen, ylen, source kind, read,
 #  second DMA: (mode bits, source kind) or None)
@@ -1515,6 +1516,100 @@ def _pixdma_test(mode, xsize, x, y, xlen, ylen, kind, read, second):
     return body
 
 
+# Disc 1.9: the whole pixel layout. One pixel DMA writes a block whose
+# pixels each carry their number; the test then reads the 4 KB back 256
+# bytes at a time and, for every non-zero unit it finds, records where it
+# was: the word index for 32-bit pixels (bit 15 set when the halves came out
+# swapped), the halfword index for 16-bit ones.
+# (name, mode bits, xsize, x, y, xlen, ylen, bits per pixel)
+PIXMAP_TESTS = [
+    ("t4_16x16", 4 << 4, 2, 0, 0, 16, 16, 32),
+    ("t4_w32_16x8", 4 << 4, 4, 0, 0, 16, 8, 32),
+    ("t4_w32_right", 4 << 4, 4, 16, 0, 16, 8, 32),
+    ("t4_w8_8x32", 4 << 4, 1, 0, 0, 8, 32, 32),
+    ("t4_w16_bottom", 4 << 4, 2, 0, 56, 16, 8, 32),
+    ("t4_cluster_w32", 1 << 11 | 4 << 4, 4, 0, 0, 16, 8, 32),
+    ("t2_w32_32x16", 2 << 4, 4, 0, 0, 32, 16, 16),
+    ("t4_vertical_8x8", 1 << 8 | 4 << 4, 2, 0, 0, 8, 8, 32),
+]
+PIXMAP_STAGE = 0x20100C00   # 256 bytes of read-back at a time
+PIXMAP_SRC = SCRATCH         # up to 1 KB of pixels (0x20100800-0x20100BFF)
+
+
+def pixmap_value_names(xlen, ylen):
+    return ["base", "pad1", "pad2", "pad3"] + [f"p{k}" for k in range(xlen * ylen)]
+
+
+def _pixmap_test(mode, xsize, x, y, xlen, ylen, bits):
+    n = xlen * ylen
+
+    def body(asm):
+        small = asm.label("small")
+        for line in (f"mv_s #${DUMP_PARAMS + 8:08X},r1", "ld_s (r1),r18", "nop",
+                     "cmp #0,r18", f"bra eq,{small},nop"):
+            asm(line)
+        asm.store("r18", 0)
+        # clear the 4 KB, 1 KB at a time
+        for line in (f"mv_s #${PIXDMA_ZERO:08X},r23", "mv_s #0,r13", "st_s r13,(r23)",
+                     "mv_s r18,r24", "mv_s #4,r25"):
+            asm(line)
+        clr = asm.label("clr")
+        asm(f"{clr}:")
+        _linear_1k(asm, False, "r23", dup=True)
+        for line in ("add #1024,r18", "sub #1,r25", f"bra ne,{clr},nop", "mv_s r24,r18"):
+            asm(line)
+        # the pixels: 32-bit $A5kk00kk (k < 256), or 16-bit $8000 | k
+        top = asm.label("src")
+        asm(f"mv_s #${PIXMAP_SRC:08X},r15")
+        asm("mv_s #0,r13")
+        asm(f"mv_s #{n if bits == 32 else n // 2},r14")
+        asm(f"{top}:")
+        if bits == 32:
+            lines = ["copy r13,r16", "lsl #16,r16", "or r13,r16", "mv_s #$A5000000,r17",
+                     "or r17,r16"]
+        else:
+            lines = ["copy r13,r16", "lsl #1,r16", "mv_s #$8000,r17", "or r17,r16",
+                     "copy r16,r17", "add #1,r17", "lsl #16,r16", "or r17,r16"]
+        for line in lines + ["st_s r16,(r15)", "add #4,r15", "add #1,r13", "sub #1,r14",
+                             f"bra ne,{top},nop"]:
+            asm(line)
+        _pixdma_cmd(asm, mode, xsize, x, y, xlen, ylen, False, PIXMAP_SRC)
+        # read back 16 x 256 bytes and record where each pixel is
+        chunk, word, skip, store = (asm.label(s) for s in ("chunk", "word", "skip", "rec"))
+        for line in ("mv_s #0,r24", "mv_s #16,r25", f"{chunk}:",
+                     f"mv_s #${PIXDMA_CMD:08X},r16", f"mv_s #${64 << 16 | DMA_READ:08X},r13",
+                     "st_s r13,(r16)", "add #4,r16", "st_s r18,(r16)", "add #4,r16",
+                     f"mv_s #${PIXMAP_STAGE:08X},r13", "st_s r13,(r16)"):
+            asm(line)
+        _mdma_run(asm, PIXDMA_CMD)
+        for line in (f"mv_s #${PIXMAP_STAGE:08X},r15", "mv_s #64,r14", f"{word}:",
+                     "ld_s (r15),r13", "nop", "cmp #0,r13", f"bra eq,{skip},nop"):
+            asm(line)
+        if bits == 32:
+            # k in the low byte of either half; swapped if the top byte is not $A5
+            for line in ("copy r13,r16", "and #$FF,r16", "copy r13,r17", "lsr #24,r17",
+                         "cmp #$A5,r17", "mv_s r24,r17", f"bra eq,{store},nop",
+                         "or #$8000,r17", f"{store}:", "lsl #2,r16",
+                         "mv_s #RESULTS+16,r20", "add r16,r20", "st_s r17,(r20)"):
+                asm(line)
+        else:
+            # two halfwords, each $8000 | k, at halfword indexes 2i and 2i + 1
+            for half, shift in ((0, 16), (1, 0)):
+                miss = asm.label("h")
+                for line in ("copy r13,r16", f"lsr #{shift},r16" if shift else "nop",
+                             "and #$FFFF,r16", "btst #15,r16", f"bra eq,{miss},nop",
+                             "and #$1FF,r16", "lsl #2,r16", "mv_s #RESULTS+16,r20", "add r16,r20",
+                             "copy r24,r17", "lsl #1,r17", f"add #{half},r17", "st_s r17,(r20)",
+                             f"{miss}:"):
+                    if line != "nop":
+                        asm(line)
+        for line in (f"{skip}:", "add #4,r15", "add #1,r24", "sub #1,r14", f"bra ne,{word},nop",
+                     "add #256,r18", "sub #1,r25", f"bra ne,{chunk},nop"):
+            asm(line)
+        asm(f"{small}:")
+    return body
+
+
 def generate_t9(cap=None):
     """cap limits each region's size: the emulator streams audio far slower
     than the player, so its build dumps less."""
@@ -1545,6 +1640,15 @@ def generate_t9(cap=None):
                                  "ylen": ylen, "read": read},
                       # Nuance's libretro core crashes on vertical and backward
                       # pixel DMA
+                      **({"player_only": True} if mode & (1 << 9 | 1 << 8 | 1) else {})})
+    for i, (name, mode, xsize, x, y, xlen, ylen, bits) in enumerate(PIXMAP_TESTS):
+        entry = f"_t9m_{name}"
+        blocks.append(test_block(entry, _pixmap_test(mode, xsize, x, y, xlen, ylen, bits)))
+        tests.append({"id": 0x280 + i, "name": f"pixmap_{name}_mpe2", "group": 9, "mpe": 2,
+                      "entry": entry, "kind": "functional", "risk": 9,
+                      "values": pixmap_value_names(xlen, ylen),
+                      "params": {"mode": mode, "xsize": xsize, "x": x, "y": y, "xlen": xlen,
+                                 "ylen": ylen, "bits": bits},
                       **({"player_only": True} if mode & (1 << 9 | 1 << 8 | 1) else {})})
     return header("T9: dumps") + "".join(blocks), tests
 
