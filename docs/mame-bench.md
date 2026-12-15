@@ -48,8 +48,11 @@ Left out: the probe's own tests on MPE 3, and tests with a partner MPE.
 Two kinds of values are left out of the comparison:
 
 - **Timing values**: the video counter and timer stamps around a timed
-  body (`body_a_vcnt`, `over_b_hcnt`, ...). They wait for the core to count
-  cycles. A test with nothing else shows as `timing`.
+  body (`body_a_vcnt`, `over_b_hcnt`, ...). Their raw values depend on when
+  the test ran. A timed test is compared instead by what `results.py`
+  derives from them, cycles per packet group and per packet, which must be
+  within 2% of the player's. A test with no other values whose stamps give
+  no figures (no clock answered) shows as `timing`.
 - **Carried values**: `cc_at_start`, the `start_*` cache tags and the
   fourth element after `ld_p` (`ld_p<n>_3`, which `ld_p` leaves alone) hold
   what the test before left on the MPE, which depends on the order the tests

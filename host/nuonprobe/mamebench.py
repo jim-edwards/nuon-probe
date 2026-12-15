@@ -15,6 +15,8 @@ import struct
 import subprocess
 from pathlib import Path
 
+from . import results
+
 LUA_SCRIPT = Path(__file__).with_name("mame_bench.lua")
 DEFAULT_TIMEOUT_MS = 100
 
@@ -25,6 +27,25 @@ CARRIED = re.compile(r"^(cc_at_start|start_.*|ld_p\d+_3)$")
 # Timing values: video timing generator and timer stamps around a timed
 # body, compared once the core counts cycles.
 TIMING = re.compile(r"^(body|over)_|(^|_)(vcnt2?|hcnt|timerpre|timer[0-2])$")
+# What timing tests are compared by instead: the figures results.py derives
+# from the stamps, which take out the stamps' own cost and the start time.
+TIMING_FIGURES = ("cycles_per_group", "cycles_per_packet")
+TIMING_TOLERANCE = 0.02
+
+
+def _timing_diff(spec, hw, values):
+    """None when the derived figures agree within the tolerance, a
+    description of the first that does not, or False when MAME's stamps give
+    no figures (no clock to read)."""
+    mine = results._derive(spec, dict(zip(spec["values"], values)))
+    theirs = hw.get("derived", {})
+    if mine.get("cycles_per_group") is None or theirs.get("cycles_per_group") is None:
+        return False
+    for f in TIMING_FIGURES:
+        a, b = theirs.get(f), mine.get(f)
+        if a is None or b is None or abs(a - b) > TIMING_TOLERANCE * max(abs(a), 1e-9):
+            return f"{f}: hw {a} mame {b}"
+    return None
 
 SHT_PROGBITS = 1
 SHT_SYMTAB = 2
@@ -152,7 +173,9 @@ def _expected(hw_test, spec):
 def compare(bench, hw_results, suite):
     """Per test: status 'ok' (all values match), 'diff', 'status' (one ran
     to the end and the other did not), 'timing' (it only has timing values,
-    left for later), or 'missing' (not run in MAME)."""
+    and MAME gave no stamps to compare), or 'missing' (not run in MAME).
+    A timing test's stamps count as one value: its derived figures, which
+    must be within TIMING_TOLERANCE of the player's."""
     out = {}
     for spec in suite["tests"]:
         name = spec["name"]
@@ -178,6 +201,14 @@ def compare(bench, hw_results, suite):
                 matched += 1
             elif first is None:
                 first = f"{n}: hw {w} mame {g}"
+        if hw["status"] == "ok" and spec.get("kind") == "timing":
+            timing = _timing_diff(spec, hw, got["values"])
+            if timing is not False:
+                total += 1
+                if timing is None:
+                    matched += 1
+                elif first is None:
+                    first = timing
         status = "timing" if total == 0 else "ok" if first is None else "diff"
         out[name] = {"status": status, "matched": matched, "total": total, "first_diff": first}
     return out

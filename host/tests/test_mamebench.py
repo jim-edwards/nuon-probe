@@ -126,6 +126,41 @@ class CompareTest(unittest.TestCase):
         self.assertEqual((got["t"]["status"], got["t"]["matched"], got["t"]["total"]), ("ok", 1, 1))
         self.assertEqual(got["u"]["status"], "timing")
 
+    TIMED = {"name": "tm", "kind": "timing", "entry": "_tm",
+             "params": {"repeat": 1, "loops": 100, "packets": 1},
+             "values": [f"{s}_{f}" for s in ("body_a", "body_b", "over_a", "over_b")
+                        for f in ("vcnt", "hcnt", "vcnt2", "timer1")]}
+
+    @staticmethod
+    def stamps(body, over):
+        """Stamps on one video line: the body loop takes body ticks, the
+        empty loop over."""
+        v = {}
+        for s, h in (("body_a", 100), ("body_b", 100 + body), ("over_a", 1000),
+                     ("over_b", 1000 + over)):
+            v.update({f"{s}_vcnt": 7, f"{s}_hcnt": h, f"{s}_vcnt2": 7, f"{s}_timer1": 0})
+        return v
+
+    def test_compare_timing_by_derived_figures(self):
+        suite = {"tests": [self.TIMED]}
+        hw = {"tests": {"tm": {"status": "ok", "values": self.stamps(500, 400),
+                               "derived": {"cycles_per_group": 1.0, "cycles_per_packet": 1.0}}}}
+        names = self.TIMED["values"]
+        close = self.stamps(501, 400)
+        got = mamebench.compare({"tm": {"status": "ok", "values": [close[n] for n in names]}}, hw, suite)
+        self.assertEqual(got["tm"]["status"], "ok")
+        far = self.stamps(767, 400)
+        got = mamebench.compare({"tm": {"status": "ok", "values": [far[n] for n in names]}}, hw, suite)
+        self.assertEqual(got["tm"]["status"], "diff")
+        self.assertTrue(got["tm"]["first_diff"].startswith("cycles_per_group: hw 1.0 mame 3.67"))
+
+    def test_compare_timing_without_stamps(self):
+        suite = {"tests": [self.TIMED]}
+        hw = {"tests": {"tm": {"status": "ok", "values": self.stamps(500, 400),
+                               "derived": {"cycles_per_group": 1.0, "cycles_per_packet": 1.0}}}}
+        bench = {"tm": {"status": "ok", "values": [0xFFFFFFFF] * 16}}
+        self.assertEqual(mamebench.compare(bench, hw, suite)["tm"]["status"], "timing")
+
     def test_compare_faults_by_excepsrc_and_pc(self):
         hw = {"tests": {"f": {"status": "fault",
                               "values": {"excepsrc": 16, "pcexec": 0x2030006C, "pcfetch": 0x20300072}}}}
