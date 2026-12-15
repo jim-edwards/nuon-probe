@@ -50,9 +50,10 @@ Two kinds of values are left out of the comparison:
 - **Timing values**: the video counter and timer stamps around a timed
   body (`body_a_vcnt`, `over_b_hcnt`, ...). They wait for the core to count
   cycles. A test with nothing else shows as `timing`.
-- **Carried values**: `cc_at_start` and the `start_*` cache tags hold what
-  the test before left on the MPE, which depends on the order the tests ran
-  in.
+- **Carried values**: `cc_at_start`, the `start_*` cache tags and the
+  fourth element after `ld_p` (`ld_p<n>_3`, which `ld_p` leaves alone) hold
+  what the test before left on the MPE, which depends on the order the tests
+  ran in.
 
 ## First full run: the functional core
 

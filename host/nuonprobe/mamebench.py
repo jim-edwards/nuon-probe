@@ -19,8 +19,9 @@ LUA_SCRIPT = Path(__file__).with_name("mame_bench.lua")
 DEFAULT_TIMEOUT_MS = 100
 
 # Values that hold what the test before left behind on the MPE (its flags,
+# a vector element ld_p does not write,
 # the cache), which depends on the order tests ran in, not on the core.
-CARRIED = re.compile(r"^(cc_at_start|start_.*)$")
+CARRIED = re.compile(r"^(cc_at_start|start_.*|ld_p\d+_3)$")
 # Timing values: video timing generator and timer stamps around a timed
 # body, compared once the core counts cycles.
 TIMING = re.compile(r"^(body|over)_|(^|_)(vcnt2?|hcnt|timerpre|timer[0-2])$")

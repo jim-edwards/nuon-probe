@@ -109,9 +109,11 @@ class CompareTest(unittest.TestCase):
         self.assertEqual((got["matched"], got["first_diff"]), (1, "alpha: hw 3 mame 2"))
 
     def test_compare_skips_state_left_by_the_previous_test(self):
-        suite = {"tests": [{"name": "t", "values": ["r", "cc_at_start", "start_s0w0"]}]}
-        hw = {"tests": {"t": {"status": "ok", "values": {"r": 5, "cc_at_start": 1, "start_s0w0": 7}}}}
-        got = mamebench.compare({"t": {"status": "ok", "values": [5, 0, 0]}}, hw, suite)["t"]
+        # ld_p leaves a vector's fourth element as the test before left it
+        suite = {"tests": [{"name": "t", "values": ["r", "cc_at_start", "start_s0w0", "ld_p3_3"]}]}
+        hw = {"tests": {"t": {"status": "ok", "values": {"r": 5, "cc_at_start": 1, "start_s0w0": 7,
+                                                         "ld_p3_3": 9}}}}
+        got = mamebench.compare({"t": {"status": "ok", "values": [5, 0, 0, 0]}}, hw, suite)["t"]
         self.assertEqual((got["status"], got["matched"], got["total"]), ("ok", 1, 1))
 
     def test_compare_leaves_timing_values_out(self):
