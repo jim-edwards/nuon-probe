@@ -53,3 +53,39 @@ Two kinds of values are left out of the comparison:
 - **Carried values**: `cc_at_start` and the `start_*` cache tags hold what
   the test before left on the MPE, which depends on the order the tests ran
   in.
+
+## First full run: the functional core
+
+On 15 December 2026 the bench ran the whole link suite against MAME's
+`nuon-dev` branch (`3f0c06fa4d`), the MPE core's first phase: every
+instruction's results, no cycle timing. It compared 838 of the suite's 854
+tests with run 12; the other 16 run on MPE 3 or need a partner MPE. The run
+took 4.5 seconds.
+
+| Status | Tests |
+| --- | --- |
+| ok | 396 |
+| timing (only timing values) | 319 |
+| diff | 74 |
+| status (timed out in MAME) | 49 |
+
+Every test of the units the first phase covers matches the player value for
+value: the ALU, MUL, ECU and RCU tests of T8 (results and flags, branch
+conditions, loop counters, index registers), the load, store and port
+conflict hazards of T3, and the 58 window loads past the end of local
+memory, which fault with the same `excepsrc` and `pcexec`.
+
+| Group | ok | Left over, and why |
+| --- | --- | --- |
+| T0 identity | 1 of 5 | `config_*`: `mpectl` bits the BIOS sets and `intsrc` (interrupts); `video_config`: the video timing generator |
+| T1 time base | – | timing only |
+| T2 instructions | – | 210 timing only; 6 pixel loads and stores |
+| T3 hazards | 273 of 285 | 12 pixel load tests (`ld_p_use_*`, `ld_p`, `st_p`) |
+| T4 memory | 60 of 75 | the data cache (`dctag_*`, `trace_*`, `store_policy`), the instruction cache (`icache`), and `window_iram_1000_mpe0`, which reads whatever the player left in MPE 0's instruction RAM |
+| T5 DMA | – | timing only |
+| T7 interrupts | 0 of 3 | interrupts |
+| T8 functional | 54 of 81 | the pixel tests (`t8p_*`) and bilinear addressing (`t8xy_*`) |
+| T9 dumps | 8 of 64 | DMA: ROM and register dumps, pixel DMA and pixel maps |
+
+Next, the second phase: cycle timing, the caches, DMA, the Communication
+Bus and interrupts, and the pixel and bilinear operations.
