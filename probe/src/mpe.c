@@ -49,9 +49,11 @@ static u32 zeros[DTRAM_SIZE / 4];
 static u32 *dump_buf;
 static u32 dump_buf_size;
 /* Pixel DMA goes between MPE memory and SDRAM only, and the dump buffer may
-   be in system RAM (Nuance's always is): these tests get 4 KB of SDRAM of
-   their own, on a 512-byte boundary, as the third word of the parameters. */
-#define PIX_BUF_BYTES 4096
+   be in system RAM (Nuance's always is): these tests get 128 KB of SDRAM of
+   their own, as the third word of the parameters. It is on a 64 KB boundary
+   if there is room, so that the base does not overlap any address bits a
+   map uses, and on a 512-byte one (the manual's for pixel maps) if not. */
+#define PIX_BUF_BYTES 0x20000
 static u32 *pix_buf;
 static u32 fault_values[FAULT_VALUES];
 static u32 dump_params[4] __attribute__((aligned(128)));
@@ -97,7 +99,9 @@ void mpe_setup(void)
     dump_buf = alloc_dump_buf(kMemSysRam);
     if (!dump_buf)
         dump_buf = alloc_dump_buf(kMemSDRAM);
-    pix_buf = _MemAlloc(PIX_BUF_BYTES, 512, kMemSDRAM);
+    pix_buf = _MemAlloc(PIX_BUF_BYTES, 0x10000, kMemSDRAM);
+    if (!pix_buf)
+        pix_buf = _MemAlloc(PIX_BUF_BYTES, 512, kMemSDRAM);
     dump_params[0] = (u32)dump_buf;
     dump_params[1] = dump_buf_size;
     dump_params[2] = (u32)pix_buf;

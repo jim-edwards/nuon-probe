@@ -580,9 +580,163 @@ def _icache_test(entry):
     return test_block(entry, body, tail)
 
 
+# Disc 1.10: MPE 0's data cache tags, read after every access. Run 10's dump
+# of the tag RAM ($20400000) held one word per line, way-major: way w, set s
+# at $20400000 + w * $100 + s * 4, the line's address with bit 0 set, and
+# zeros from $20400300. Lines A-E, 2 KB apart in the runner's buffer, all
+# fall in set 0, and DMA has written word j of line k as $CA00kk0j. After
+# the start and after each access the test records set 0's three tags, the
+# word at $20400300 and dcachectl; at the end, the 32-byte slot of data RAM
+# that holds each line's first word. Lower case is a store, to the line's
+# fifth word, so the scan still finds the line. Cache fills land over
+# RESULTS, so the values are kept above the cache until the end.
+DCTAG_SEQUENCES = [
+    ("ABCAD", "ABCAD" * 4),
+    ("ADCDACAB", "ADCDACAB" * 3),
+    # 40 accesses over five lines in a fixed shuffled order
+    ("rand", "EBCDAECBDCEABDEACDBCEDABCAEBDECABDACEBDA"),
+    ("store", "ABCaDBEcADbEAeCD"),
+]
+DCTAG_CMD = 0x20101800
+DCTAG_STAGE = 0x20101840
+DCTAG_TABLE = 0x20101880
+DCTAG_VALS = 0x20101A00
+DCTAG_FIELDS = ["way0", "way1", "way2", "state", "dcachectl"]
+DCTAG_LINES = "ABCDE"
+
+
+def dctag_value_names(seq):
+    steps = ["start"] + [f"{i}{c}" for i, c in enumerate(seq)]
+    return ([f"{s}_{f}" for s in steps for f in DCTAG_FIELDS]
+            + [f"slot_{c}" for c in DCTAG_LINES])
+
+
+def _dctag_record(asm):
+    for addr in (0x20400000, 0x20400100, 0x20400200, 0x20400300):
+        for line in (f"mv_s #${addr:08X},r1", "ld_s (r1),r2", "nop", "st_s r2,(r16)",
+                     "add #4,r16"):
+            asm(line)
+    for line in ("ld_s dcachectl,r2", "nop", "st_s r2,(r16)", "add #4,r16"):
+        asm(line)
+
+
+def _dctag_test(index, seq):
+    nvalues = len(dctag_value_names(seq))
+    slots = DCTAG_VALS + 4 * (nvalues - len(DCTAG_LINES))
+
+    def body(asm):
+        skip = asm.label("small")
+        for line in (f"mv_s #${DUMP_PARAMS + 4:08X},r1", "ld_s (r1),r14", "nop",
+                     "cmp #$50000,r14", f"bra lt,{skip},nop",
+                     f"mv_s #${DUMP_PARAMS:08X},r1", "ld_s (r1),r18", "nop",
+                     f"add #${0x30000 + index * 0x4000:X},r18", "mv_s #$FFFFF800,r2",
+                     "and r2,r18"):
+            asm(line)
+        # the five marked lines, written by DMA past the cache
+        for k in range(len(DCTAG_LINES)):
+            fill = asm.label("fill")
+            for line in (f"mv_s #${DCTAG_STAGE:08X},r15", f"mv_s #${0xCA000000 | k << 8:08X},r13",
+                         "mv_s #8,r14", f"{fill}:", "st_s r13,(r15)", "add #4,r15",
+                         "add #1,r13", "sub #1,r14", f"bra ne,{fill},nop",
+                         f"mv_s #${DCTAG_CMD:08X},r16", f"mv_s #${8 << 16:08X},r13",
+                         "st_s r13,(r16)", "copy r18,r13", f"add #${k * 0x800:X},r13",
+                         "add #4,r16", "st_s r13,(r16)", f"mv_s #${DCTAG_STAGE:08X},r13",
+                         "add #4,r16", "st_s r13,(r16)"):
+                asm(line)
+            _policy_dma(asm, DCTAG_CMD)
+        # the sequence, as line offsets (bit 0: store)
+        asm(f"mv_s #${DCTAG_TABLE:08X},r15")
+        for c in seq:
+            off = (ord(c.upper()) - ord("A")) * 0x800 | (1 if c.islower() else 0)
+            for line in (f"mv_s #${off:X},r13", "st_s r13,(r15)", "add #4,r15"):
+                asm(line)
+        # no slot found yet
+        asm(f"mv_s #${slots:08X},r15")
+        asm("mv_s #-1,r13")
+        for _ in DCTAG_LINES:
+            asm("st_s r13,(r15)")
+            asm("add #4,r15")
+        asm(f"mv_s #${DCTAG_VALS:08X},r16")
+        _dctag_record(asm)
+        step, store, done = asm.label("step"), asm.label("st"), asm.label("did")
+        for line in (f"mv_s #${DCTAG_TABLE:08X},r15", f"mv_s #{len(seq)},r14",
+                     "mv_s #$5A5A5A5A,r20", f"{step}:", "ld_s (r15),r13", "nop",
+                     "add r18,r13", "btst #0,r13", f"bra ne,{store},nop",
+                     "ld_s (r13),r21", "nop", f"bra {done},nop",
+                     f"{store}:", "add #15,r13", "st_s r20,(r13)", f"{done}:"):
+            asm(line)
+        _dctag_record(asm)
+        for line in ("add #4,r15", "sub #1,r14", f"bra ne,{step},nop"):
+            asm(line)
+        # where each line's first word ($CA00kk00) sits in data RAM
+        slot, nxt = asm.label("slot"), asm.label("next")
+        for line in ("mv_s #$20100000,r15", "mv_s #0,r14", f"{slot}:",
+                     "ld_s (r15),r13", "nop", "copy r13,r2", "lsr #24,r2", "cmp #$CA,r2",
+                     f"bra ne,{nxt},nop", "copy r13,r2", "and #$FF,r2", f"bra ne,{nxt},nop",
+                     "copy r13,r2", "lsr #8,r2", "and #$FF,r2", f"cmp #{len(DCTAG_LINES)},r2",
+                     f"bra ge,{nxt},nop", "lsl #2,r2", f"mv_s #${slots:08X},r1",
+                     "add r2,r1", "st_s r14,(r1)",
+                     f"{nxt}:", "add #32,r15", "add #1,r14", "cmp #192,r14",
+                     f"bra ne,{slot},nop"):
+            asm(line)
+        if any(c.islower() for c in seq):
+            # write the dirty lines back, into the buffer
+            asm("mv_s r18,r23")
+            asm("sub #$20000,r23")
+            _policy_evict(asm, "r23")
+        copy = asm.label("copy")
+        for line in (f"mv_s #${DCTAG_VALS:08X},r15", "mv_s #RESULTS,r1", f"mv_s #{nvalues},r14",
+                     f"{copy}:", "ld_s (r15),r13", "nop", "st_s r13,(r1)", "add #4,r15",
+                     "add #4,r1", "sub #1,r14", f"bra ne,{copy},nop"):
+            asm(line)
+        asm(f"{skip}:")
+    return body
+
+
+# Disc 1.10: how the data and instruction RAM windows decode. Each test
+# loads the word at the RAM's own address (the dump parameters in data
+# RAM, the test's first instruction in instruction RAM), then the word the
+# same distance on by the offset. A mirror reads the same; a hole faults,
+# as past the ROMs.
+WINDOWS = [("dtram", 0x20100F00), ("iram", 0x20300000)]
+WINDOW_OFFSETS = [0x1000, 0x2000, 0x3000, 0x4000, 0x8000, 0x10000, 0x20000, 0x40000, 0x80000,
+                  0xFF000]
+
+
+def _window_test(addr, offset):
+    def body(asm):
+        for line in (f"mv_s #${addr:08X},r1", "ld_s (r1),r24", "nop",
+                     f"mv_s #${addr + offset:08X},r1", "ld_s (r1),r25", "nop"):
+            asm(line)
+        asm.store("r24", 0)
+        asm.store("r25", 1)
+    return body
+
+
 def generate_t4_extra():
     """The store tests, as assembly and test definitions."""
     asm = _policy_test() + _evict_test() + _icache_test("_t4_icache")
+    dctag_tests = []
+    for i, (name, seq) in enumerate(DCTAG_SEQUENCES):
+        entry = f"_t4_dctag_{name}"
+        asm += test_block(entry, _dctag_test(i, seq))
+        dctag_tests.append({"id": 0x430 + i, "name": f"dctag_{name}_mpe0", "group": 4,
+                            "mpe": 0, "entry": entry, "kind": "functional", "risk": 4,
+                            "values": dctag_value_names(seq), "params": {"sequence": seq}})
+    window_tests = []
+    for w, (region, addr) in enumerate(WINDOWS):
+        for o, offset in enumerate(WINDOW_OFFSETS):
+            entry = f"_t4_window_{region}_{offset:X}"
+            asm += test_block(entry, _window_test(addr, offset))
+            for m in (0, 1, 2):
+                window_tests.append({
+                    "id": 0x480 + (w * len(WINDOW_OFFSETS) + o) * 4 + m,
+                    "name": f"window_{region}_{offset:X}_mpe{m}", "group": 4, "mpe": m,
+                    "entry": entry, "kind": "functional", "risk": 4,
+                    "values": ["own", "at_offset"],
+                    "params": {"address": addr, "offset": offset},
+                    # a hole faults, and the runner waits this long to see it
+                    "timeout_us": 200_000})
     trace_tests = []
     for i, pattern in enumerate(TRACE_PATTERNS):
         entry = f"_t4_trace_{pattern}"
@@ -597,7 +751,7 @@ def generate_t4_extra():
              {"id": 0x410, "name": "icache_mpe0", "group": 4, "mpe": 0,
               "entry": "_t4_icache", "kind": "functional", "risk": 4,
               "values": icache_value_names()},
-             *trace_tests,
+             *trace_tests, *dctag_tests, *window_tests,
              # after every other T4 test
              {"id": 0x7FF0, "name": "evict_mpe0", "group": 4, "mpe": 0,
               "entry": "_t4_evict", "kind": "functional", "risk": 4, "values": []}]
@@ -1610,6 +1764,188 @@ def _pixmap_test(mode, xsize, x, y, xlen, ylen, bits):
     return body
 
 
+# Disc 1.10: the same, over the runner's whole 128 KB pixel buffer, with the
+# map 32 KB in so that pixels landing before it are found too. A unit's
+# value is its word (32-bit) or halfword (16-bit) index from the start of
+# the buffer, with bit 31 set to say it was found and, for 32-bit units,
+# bit 16 when the halves came out swapped. Z values are marked apart from
+# the pixels: $5Akk00kk against $A5kk00kk, or $4000 + k against $8000 + k.
+# Anything else non-zero is counted, with the last one and its index.
+# (name, mode bits, xsize, x, y, xlen, ylen, kind, map offset in the buffer)
+PIXMAP2_TESTS = [
+    ("t4_w720", 4 << 4, 90, 0, 0, 16, 16, "p32", 0x8000),
+    ("t4_w720_right", 4 << 4, 90, 704, 8, 16, 8, "p32", 0x8000),
+    ("t2_w720", 2 << 4, 90, 0, 0, 16, 16, "p16", 0x8000),
+    ("t4_w360", 4 << 4, 45, 0, 0, 16, 16, "p32", 0x8000),
+    ("t4_w24", 4 << 4, 3, 0, 0, 24, 8, "p32", 0x8000),
+    ("t4_cluster_w32_16x16", 1 << 11 | 4 << 4, 4, 0, 0, 16, 16, "p32", 0x8000),
+    ("t4_cluster_w16_8x32", 1 << 11 | 4 << 4, 2, 0, 0, 8, 32, "p32", 0x8000),
+    ("t4_cluster_w720", 1 << 11 | 4 << 4, 90, 0, 0, 16, 16, "p32", 0x8000),
+    # Backward transfers, placed so that both readings (the block counts down
+    # from x, or is filled from its far end) stay inside the map. Run 9's
+    # backward 8 x 1 at x = 0 is repeated to find the pixels it lost.
+    ("t4_A_x0_8x1", 4 << 4 | 1, 2, 0, 0, 8, 1, "p32", 0x8000),
+    ("t4_A_x8_4x1", 4 << 4 | 1, 2, 8, 0, 4, 1, "p32", 0x8000),
+    ("t4_A_4x4", 4 << 4 | 1, 2, 8, 4, 4, 4, "p32", 0x8000),
+    ("t4_B_4x4", 1 << 9 | 4 << 4, 2, 8, 4, 4, 4, "p32", 0x8000),
+    ("t4_BA_4x4", 1 << 9 | 4 << 4 | 1, 2, 8, 4, 4, 4, "p32", 0x8000),
+    ("t4_VA_4x4", 1 << 8 | 4 << 4 | 1, 2, 8, 4, 4, 4, "p32", 0x8000),
+    # Z: types 5 (16 + 16) and 6 (32 + 32), ZZZ = 0 (write without
+    # comparing), and type 5 with ZZZ = 7 (pixels only)
+    ("t5_z_16x8", 5 << 4, 2, 0, 0, 16, 8, "pz16", 0x8000),
+    ("t5_z_w720", 5 << 4, 90, 0, 0, 16, 16, "pz16", 0x8000),
+    ("t5_pixels_only", 5 << 4 | 7 << 1, 2, 0, 0, 16, 8, "pz16", 0x8000),
+    ("t6_z_8x8", 6 << 4, 2, 0, 0, 8, 8, "pz32", 0x8000),
+    ("t6_z_w32", 6 << 4, 4, 0, 0, 16, 8, "pz32", 0x8000),
+    # a base off the 512-byte boundary
+    ("t4_base80", 4 << 4, 2, 0, 0, 16, 8, "p32", 0x8080),
+    ("t4_base200", 4 << 4, 2, 0, 0, 16, 8, "p32", 0x8200),
+]
+PIX_BUF_BYTES = 0x20000
+PIXMAP2_FOUND = 0x80000000
+PIXMAP2_SWAPPED = 0x10000
+
+
+def pixmap2_value_names(xlen, ylen, kind):
+    n = xlen * ylen
+    names = ["base", "others", "other_value", "other_index"] + [f"p{k}" for k in range(n)]
+    return names + ([f"z{k}" for k in range(n)] if kind.startswith("pz") else [])
+
+
+def _pixmap2_source(asm, kind, n):
+    """The pixels (and Zs) for pixel k, from PIXMAP_SRC."""
+    top = asm.label("src")
+    words = {"p32": n, "p16": n // 2, "pz16": n, "pz32": n}[kind]
+    for line in (f"mv_s #${PIXMAP_SRC:08X},r15", "mv_s #0,r13", f"mv_s #{words},r14", f"{top}:"):
+        asm(line)
+    if kind in ("p32", "pz32"):     # $A5kk00kk, then for type 6 Z $5Akk00kk
+        lines = ["copy r13,r16", "lsl #16,r16", "or r13,r16", "mv_s #$A5000000,r17",
+                 "or r17,r16", "st_s r16,(r15)", "add #4,r15"]
+        if kind == "pz32":
+            lines += ["mv_s #$FF00FF,r17", "and r17,r16", "mv_s #$5A000000,r17", "or r17,r16",
+                      "st_s r16,(r15)", "add #4,r15"]
+    elif kind == "p16":           # halfwords $8000 + 2i, $8000 + 2i + 1
+        lines = ["copy r13,r16", "lsl #1,r16", "mv_s #$8000,r17", "or r17,r16",
+                 "copy r16,r17", "add #1,r17", "lsl #16,r16", "or r17,r16",
+                 "st_s r16,(r15)", "add #4,r15"]
+    else:                         # pixel $8000 + k, Z $4000 + k
+        lines = ["copy r13,r16", "mv_s #$8000,r17", "or r17,r16", "lsl #16,r16",
+                 "copy r13,r17", "mv_s #$4000,r2", "or r2,r17", "or r17,r16",
+                 "st_s r16,(r15)", "add #4,r15"]
+    for line in lines + ["add #1,r13", "sub #1,r14", f"bra ne,{top},nop"]:
+        asm(line)
+
+
+def _pixmap2_test(mode, xsize, x, y, xlen, ylen, kind, offset):
+    n = xlen * ylen
+    zbase = 4 * (4 + n)  # results offset of z0
+
+    def body(asm):
+        small = asm.label("small")
+        for line in (f"mv_s #${DUMP_PARAMS + 8:08X},r1", "ld_s (r1),r18", "nop",
+                     "cmp #0,r18", f"bra eq,{small},nop"):
+            asm(line)
+        asm.store("r18", 0)
+        # clear the buffer, 1 KB at a time
+        for line in (f"mv_s #${PIXDMA_ZERO:08X},r23", "mv_s #0,r13", "st_s r13,(r23)",
+                     "mv_s r18,r24", f"mv_s #{PIX_BUF_BYTES // 1024},r25"):
+            asm(line)
+        clr = asm.label("clr")
+        asm(f"{clr}:")
+        _linear_1k(asm, False, "r23", dup=True)
+        for line in ("add #1024,r18", "sub #1,r25", f"bra ne,{clr},nop", "mv_s r24,r18"):
+            asm(line)
+        _pixmap2_source(asm, kind, n)
+        asm(f"add #${offset:X},r18")
+        _pixdma_cmd(asm, mode, xsize, x, y, xlen, ylen, False, PIXMAP_SRC)
+        asm(f"sub #${offset:X},r18")
+        # the results of a large block reach into the source: clear it, so
+        # that a pixel not found reads 0
+        zero = asm.label("zero")
+        for line in (f"mv_s #${PIXMAP_SRC:08X},r15", "mv_s #256,r14", "mv_s #0,r13",
+                     f"{zero}:", "st_s r13,(r15)", "add #4,r15", "sub #1,r14",
+                     f"bra ne,{zero},nop"):
+            asm(line)
+        # read the buffer back 256 bytes at a time and classify every unit
+        chunk, word, skip = asm.label("chunk"), asm.label("word"), asm.label("skip")
+        for line in ("mv_s #0,r24", f"mv_s #{PIX_BUF_BYTES // 256},r25",
+                     f"mv_s #${PIXMAP2_FOUND:08X},r26", "mv_s #0,r27",
+                     f"{chunk}:",
+                     f"mv_s #${PIXDMA_CMD:08X},r16", f"mv_s #${64 << 16 | DMA_READ:08X},r13",
+                     "st_s r13,(r16)", "add #4,r16", "st_s r18,(r16)", "add #4,r16",
+                     f"mv_s #${PIXMAP_STAGE:08X},r13", "st_s r13,(r16)"):
+            asm(line)
+        _mdma_run(asm, PIXDMA_CMD)
+        for line in (f"mv_s #${PIXMAP_STAGE:08X},r15", "mv_s #64,r14", f"{word}:",
+                     "ld_s (r15),r13", "nop", "cmp #0,r13", f"bra eq,{skip},nop"):
+            asm(line)
+
+        def other(asm, index_reg):
+            for line in ("add #1,r27", "mv_s #RESULTS+4,r1", "st_s r27,(r1)",
+                         "mv_s #RESULTS+8,r1", "st_s r13,(r1)", "mv_s #RESULTS+12,r1",
+                         f"st_s {index_reg},(r1)"):
+                asm(line)
+
+        def record(asm, slot_base, value_reg):
+            # r16 = k; results[slot_base / 4 + k] = value
+            for line in ("lsl #2,r16", f"mv_s #RESULTS+{slot_base},r20", "add r16,r20",
+                         f"st_s {value_reg},(r20)"):
+                asm(line)
+
+        if kind in ("p32", "pz32"):
+            found, swapped = asm.label("whole"), asm.label("swapped")
+            is_z, odd, out = asm.label("z"), asm.label("odd"), asm.label("out")
+            for line in ("copy r24,r17", "or r26,r17", "copy r13,r16", "and #$FF,r16",
+                         "copy r13,r2", "lsr #24,r2", "cmp #$A5,r2", f"bra eq,{found},nop",
+                         "cmp #$5A,r2", f"bra eq,{is_z},nop",
+                         "copy r13,r2", "lsr #8,r2", "and #$FF,r2",
+                         f"mv_s #${PIXMAP2_SWAPPED:X},r21", "or r21,r17",
+                         "cmp #$A5,r2", f"bra eq,{found},nop",
+                         "cmp #$5A,r2", f"bra eq,{is_z},nop",
+                         f"bra {odd},nop"):
+                asm(line)
+            asm(f"{found}:")
+            record(asm, 16, "r17")
+            asm(f"bra {out},nop")
+            asm(f"{is_z}:")
+            record(asm, zbase, "r17")
+            asm(f"bra {out},nop")
+            asm(f"{odd}:")
+            other(asm, "r24")
+            asm(f"{out}:")
+        else:
+            # two halfwords, at halfword indexes 2i and 2i + 1
+            for half, shift in ((0, 16), (1, 0)):
+                miss, pix, odd, out = (asm.label(s) for s in ("h", "pix", "odd", "out"))
+                for line in ("copy r13,r16", f"lsr #{shift},r16" if shift else "",
+                             "and #$FFFF,r16", "cmp #0,r16", f"bra eq,{miss},nop",
+                             "copy r24,r17", "lsl #1,r17", f"add #{half},r17", "or r26,r17",
+                             "btst #15,r16", f"bra ne,{pix},nop"):
+                    if line:
+                        asm(line)
+                if kind == "pz16":
+                    for line in ("btst #14,r16", f"bra eq,{odd},nop", "and #$FF,r16"):
+                        asm(line)
+                    record(asm, zbase, "r17")
+                    asm(f"bra {out},nop")
+                else:
+                    asm(f"bra {odd},nop")
+                asm(f"{pix}:")
+                asm("and #$1FF,r16")
+                record(asm, 16, "r17")
+                asm(f"bra {out},nop")
+                asm(f"{odd}:")
+                asm("copy r17,r22")
+                other(asm, "r22")
+                asm(f"{out}:")
+                asm(f"{miss}:")
+        for line in (f"{skip}:", "add #4,r15", "add #1,r24", "sub #1,r14", f"bra ne,{word},nop",
+                     "add #256,r18", "sub #1,r25", f"bra ne,{chunk},nop"):
+            asm(line)
+        asm(f"{small}:")
+    return body
+
+
 def generate_t9(cap=None):
     """cap limits each region's size: the emulator streams audio far slower
     than the player, so its build dumps less."""
@@ -1649,6 +1985,16 @@ def generate_t9(cap=None):
                       "values": pixmap_value_names(xlen, ylen),
                       "params": {"mode": mode, "xsize": xsize, "x": x, "y": y, "xlen": xlen,
                                  "ylen": ylen, "bits": bits},
+                      **({"player_only": True} if mode & (1 << 9 | 1 << 8 | 1) else {})})
+    for i, (name, mode, xsize, x, y, xlen, ylen, kind, offset) in enumerate(PIXMAP2_TESTS):
+        entry = f"_t9n_{name}"
+        blocks.append(test_block(entry, _pixmap2_test(mode, xsize, x, y, xlen, ylen, kind,
+                                                      offset)))
+        tests.append({"id": 0x2C0 + i, "name": f"pixmap2_{name}_mpe2", "group": 9, "mpe": 2,
+                      "entry": entry, "kind": "functional", "risk": 9,
+                      "values": pixmap2_value_names(xlen, ylen, kind),
+                      "params": {"mode": mode, "xsize": xsize, "x": x, "y": y, "xlen": xlen,
+                                 "ylen": ylen, "kind": kind, "offset": offset},
                       **({"player_only": True} if mode & (1 << 9 | 1 << 8 | 1) else {})})
     return header("T9: dumps") + "".join(blocks), tests
 
