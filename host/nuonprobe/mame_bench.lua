@@ -24,10 +24,10 @@ local PCEXEC = 0x20500070
 local MPE_GO = 0x2
 local MPE_GO_CLR = 0x1
 
--- in SDRAM on the Main Bus: a 2 MB dump buffer, then the pixel buffer
-local DUMP_PARAMS_VALUES = { 0x40200000, 0x200000, 0x40400000, 0 }
-
-local tests = dofile(os.getenv("NUON_BENCH_DATA"))
+-- the data file gives the dump parameters (dump buffer, its size, pixel
+-- buffer, all in Main Bus SDRAM) and the tests
+local data = dofile(os.getenv("NUON_BENCH_DATA"))
+local tests = data.tests
 local out = assert(io.open(os.getenv("NUON_BENCH_OUT"), "w"))
 
 local function space(m)
@@ -46,7 +46,7 @@ local function start(t)
 	for a = 0, 0xFFC, 4 do
 		s:write_u32(DTRAM + a, 0)
 	end
-	for i, v in ipairs(DUMP_PARAMS_VALUES) do
+	for i, v in ipairs(data.params) do
 		s:write_u32(DUMP_PARAMS + (i - 1) * 4, v)
 	end
 	local code = t.code .. string.rep("0", (8 - #t.code % 8) % 8)

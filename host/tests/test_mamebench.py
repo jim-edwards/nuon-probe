@@ -53,8 +53,9 @@ class OutputTest(unittest.TestCase):
                   "nvalues": 2, "timeout_ms": 5}]
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "data.lua"
-            mamebench.write_lua_data(tests, path)
+            mamebench.write_lua_data(tests, path, [0x40550000, 0x200000, 0x40400000, 0])
             text = path.read_text()
+        self.assertIn("params = { 0x40550000, 0x200000, 0x40400000, 0x0 }", text)
         self.assertIn('name = "x"', text)
         self.assertIn('code = "0102ab"', text)
         self.assertIn("nvalues = 2", text)
@@ -64,6 +65,11 @@ class OutputTest(unittest.TestCase):
 class CompareTest(unittest.TestCase):
     SUITE = {"tests": [{"name": "a", "values": ["zeta", "alpha"]},
                        {"name": "f", "values": ["x"]}]}
+
+    def test_dump_params_follow_the_hardware_run(self):
+        hw = {"tests": {"window_dtram_1000_mpe0": {"status": "ok", "values": {"own": 0x40550000, "far": 1}}}}
+        self.assertEqual(mamebench.dump_params(hw)[0], 0x40550000)
+        self.assertEqual(mamebench.dump_params({"tests": {}})[0], 0x40200000)
 
     def test_compare_reads_values_by_name(self):
         # results.json is saved with sorted keys: alpha before zeta
@@ -77,6 +83,22 @@ class CompareTest(unittest.TestCase):
         bench = {"a": {"status": "ok", "values": [1, 2]}}
         got = mamebench.compare(bench, hw, self.SUITE)["a"]
         self.assertEqual((got["matched"], got["first_diff"]), (1, "alpha: hw 3 mame 2"))
+
+    def test_compare_skips_state_left_by_the_previous_test(self):
+        suite = {"tests": [{"name": "t", "values": ["r", "cc_at_start", "start_s0w0"]}]}
+        hw = {"tests": {"t": {"status": "ok", "values": {"r": 5, "cc_at_start": 1, "start_s0w0": 7}}}}
+        got = mamebench.compare({"t": {"status": "ok", "values": [5, 0, 0]}}, hw, suite)["t"]
+        self.assertEqual((got["status"], got["matched"], got["total"]), ("ok", 1, 1))
+
+    def test_compare_leaves_timing_values_out(self):
+        suite = {"tests": [{"name": "t", "values": ["body_a_vcnt", "seen", "over_b_hcnt"]},
+                           {"name": "u", "values": ["body_a_vcnt", "body_a_timer1"]}]}
+        hw = {"tests": {"t": {"status": "ok", "values": {"body_a_vcnt": 9, "seen": 2, "over_b_hcnt": 3}},
+                        "u": {"status": "ok", "values": {"body_a_vcnt": 9, "body_a_timer1": 0}}}}
+        bench = {"t": {"status": "ok", "values": [0, 2, 0]}, "u": {"status": "ok", "values": [0, 0]}}
+        got = mamebench.compare(bench, hw, suite)
+        self.assertEqual((got["t"]["status"], got["t"]["matched"], got["t"]["total"]), ("ok", 1, 1))
+        self.assertEqual(got["u"]["status"], "timing")
 
     def test_compare_faults_by_excepsrc_and_pc(self):
         hw = {"tests": {"f": {"status": "fault",

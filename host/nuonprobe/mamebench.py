@@ -18,6 +18,13 @@ from pathlib import Path
 LUA_SCRIPT = Path(__file__).with_name("mame_bench.lua")
 DEFAULT_TIMEOUT_MS = 100
 
+# Values that hold what the test before left behind on the MPE (its flags,
+# the cache), which depends on the order tests ran in, not on the core.
+CARRIED = re.compile(r"^(cc_at_start|start_.*)$")
+# Timing values: video timing generator and timer stamps around a timed
+# body, compared once the core counts cycles.
+TIMING = re.compile(r"^(body|over)_|(^|_)(vcnt2?|hcnt|timerpre|timer[0-2])$")
+
 SHT_PROGBITS = 1
 SHT_SYMTAB = 2
 
@@ -85,12 +92,24 @@ def bench_tests(elf, suite, only=None, timeout_ms=DEFAULT_TIMEOUT_MS):
     return tests
 
 
-def write_lua_data(tests, path):
-    lines = ["return {"]
+def dump_params(hw_results):
+    """What the probe leaves at 20100F00 for each test: its dump buffer,
+    the buffer's size and its pixel buffer. The window tests read the first
+    back, so it is taken from the hardware run when it is there."""
+    params = [0x40200000, 0x200000, 0x40400000, 0]
+    for name, t in sorted(hw_results.get("tests", {}).items()):
+        if name.startswith("window_dtram_") and t["status"] == "ok" and "own" in t["values"]:
+            params[0] = t["values"]["own"]
+            break
+    return params
+
+
+def write_lua_data(tests, path, params):
+    lines = ["return {", "params = { " + ", ".join(f"0x{v:X}" for v in params) + " },", "tests = {"]
     for t in tests:
         lines.append(f'  {{ name = "{t["name"]}", mpe = {t["mpe"]}, code = "{t["code"].hex()}", '
                      f'nvalues = {t["nvalues"]}, timeout_ms = {t["timeout_ms"]} }},')
-    lines.append("}")
+    lines += ["}", "}"]
     Path(path).write_text("\n".join(lines) + "\n")
 
 
@@ -131,7 +150,8 @@ def _expected(hw_test, spec):
 
 def compare(bench, hw_results, suite):
     """Per test: status 'ok' (all values match), 'diff', 'status' (one ran
-    to the end and the other did not), or 'missing' (not run in MAME)."""
+    to the end and the other did not), 'timing' (it only has timing values,
+    left for later), or 'missing' (not run in MAME)."""
     out = {}
     for spec in suite["tests"]:
         name = spec["name"]
@@ -147,15 +167,18 @@ def compare(bench, hw_results, suite):
             out[name] = {"status": "status", "matched": 0, "total": len(names),
                          "first_diff": f"status: hw {hw['status']} mame {got['status']}"}
             continue
-        matched, first = 0, None
+        matched, total, first = 0, 0, None
         for i, (n, w) in enumerate(zip(names, want)):
+            if CARRIED.match(n) or TIMING.search(n):
+                continue
+            total += 1
             g = got["values"][i] if i < len(got["values"]) else None
             if g == w:
                 matched += 1
             elif first is None:
                 first = f"{n}: hw {w} mame {g}"
-        out[name] = {"status": "ok" if first is None else "diff", "matched": matched,
-                     "total": len(names), "first_diff": first}
+        status = "timing" if total == 0 else "ok" if first is None else "diff"
+        out[name] = {"status": status, "matched": matched, "total": total, "first_diff": first}
     return out
 
 
@@ -183,11 +206,12 @@ def run(mame, rompath, elf, suite_path, hw_path, out_dir, only=None,
     out_dir.mkdir(parents=True, exist_ok=True)
     suite = json.loads(Path(suite_path).read_text())
     tests = bench_tests(elf, suite, only, timeout_ms)
+    hw = json.loads(Path(hw_path).read_text())
     data = out_dir / "bench_data.lua"
-    write_lua_data(tests, data)
+    write_lua_data(tests, data, dump_params(hw))
     lines = run_mame(mame, rompath, data.resolve(), (out_dir / "bench.txt").resolve(), seconds, log)
     bench = parse_output(lines)
-    results = compare(bench, json.loads(Path(hw_path).read_text()), suite)
+    results = compare(bench, hw, suite)
     results = {k: v for k, v in results.items() if k in {t["name"] for t in tests}}
     (out_dir / "compare.json").write_text(json.dumps(results, indent=1, sort_keys=True) + "\n")
     return results, summary(results, suite)

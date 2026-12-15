@@ -23,7 +23,8 @@ does on the player:
 
 1. stop all four MPEs (`mpectl` go clear) and clear `excepsrc`;
 2. clear the first 4 KB of the MPE's data RAM and write the dump parameters
-   at `20100F00` (`40200000`, 2 MB, `40400000`);
+   at `20100F00`: the dump buffer (where the hardware run had it, as the
+   window tests read it back; otherwise `40200000`), 2 MB, and `40400000`;
 3. copy the code to `20300000`, write `pcexec` and set go;
 4. every emulated millisecond, check `20100FFC` for `DONE` (`444F4E45`).
    Once it is there, the test's values are read from `20100000`. If the MPE
@@ -44,5 +45,11 @@ Left out: the probe's own tests on MPE 3, and tests with a partner MPE.
 | `status` | one finished and the other did not, or faulted differently |
 | `missing` | the test was asked for but MAME printed no line for it |
 
-Timing values (T1 and the timed tests of T2-T5) will not match until the
-core counts cycles; until then they show as `diff`.
+Two kinds of values are left out of the comparison:
+
+- **Timing values**: the video counter and timer stamps around a timed
+  body (`body_a_vcnt`, `over_b_hcnt`, ...). They wait for the core to count
+  cycles. A test with nothing else shows as `timing`.
+- **Carried values**: `cc_at_start` and the `start_*` cache tags hold what
+  the test before left on the MPE, which depends on the order the tests ran
+  in.
