@@ -37,11 +37,18 @@ class GenerateTest(unittest.TestCase):
     def test_regions_and_methods(self):
         _, tests = generate_t9()
         names = {t["name"] for t in tests}
-        for n in ("irom_ld_mpe0", "irom_ld_mpe1", "irom_ld_mpe2", "irom_dma_mpe2_mpe1",
-                  "dtrom_ld_mpe1", "dtags_ld_mpe0", "itags_ld_mpe0", "ctlreg_lo_mpe1",
-                  "ctlreg_hi_mpe1", "flash_mpe1", "sram0_mpe1", "dtrom_dma_mpe0",
-                  "irom_dma_mpe0", "irom_dma_mpe1", "irom_dma_mpe2"):
+        for n in ("irom_ld_mpe0", "irom_ld_mpe1", "irom_ld_mpe2",
+                  "dtrom_ld_mpe1", "dtags_ld_mpe0", "itags_ld_mpe0", "ctlreg_lo_mpe0",
+                  "ctlreg_lo_mpe1", "ctlreg_lo_mpe2", "ctlreg_hi_mpe0", "ctlreg_hi_mpe1",
+                  "ctlreg_hi_mpe2", "dtrom_dma_mpe0", "irom_dma_mpe0", "irom_dma_mpe1",
+                  "irom_dma_mpe2"):
             self.assertIn(n, names)
+        # the DMAs that never finished on discs 1.2 and 1.3
+        for n in ("irom_dma_mpe2_mpe1", "flash_mpe1", "sram0_mpe1"):
+            self.assertNotIn(n, names)
+        # and the ids of the others stay as they were
+        ids = {t["name"]: t["id"] for t in tests}
+        self.assertEqual(ids["irom_dma_mpe1"], 16 + 10 * 4 + 1)
         for t in tests:
             self.assertEqual(t["kind"], "dump")
             self.assertEqual(t["values"], ["bytes", "crc"])

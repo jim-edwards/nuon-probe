@@ -52,6 +52,8 @@ static u32 fault_values[FAULT_VALUES];
 static u32 dump_params[4] __attribute__((aligned(128)));
 u32 current_test_id;
 
+static void quiet(int m);
+
 /* The runner reads a test MPE's data RAM with CopyFromMPE, a remote DMA.
    Remote DMA on the Other Bus into an MPE that is using its own Other Bus
    interface makes the Other Bus unusable, and many tests use it; so these
@@ -96,6 +98,26 @@ void mpe_setup(void)
     _DCacheSyncRegion(dump_params, dump_params + 4);
     if (dump_buf)
         _DCacheSyncRegion(dump_buf, dump_buf + dump_buf_size / 4);
+}
+
+void mpe_finish(void)
+{
+    int n;
+
+    for (n = 0; n < 3; n++)
+        if (owned[n]) {
+            quiet(n);
+            _MPEFree(n);
+            owned[n] = 0;
+        }
+    if (dump_buf)
+        _MemFree(dump_buf);
+    if (values_buf)
+        _MemFree(values_buf);
+    if (done_buf)
+        _MemFree(done_buf);
+    dump_buf = values_buf = done_buf = 0;
+    dump_buf_size = 0;
 }
 
 u32 mpe_dump_buffer(u32 *size)

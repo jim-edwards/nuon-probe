@@ -39,6 +39,9 @@ extern u32 current_test_id;
 /* Free MPEs 0-2 for tests (shuts the media MPE down). */
 void mpe_setup(void);
 
+/* Give the MPEs and memory mpe_setup took back (the link build). */
+void mpe_finish(void);
+
 /* The address of the dump buffer mpe_setup found room for, and its size in
    bytes; 0 and 0 if none. */
 u32 mpe_dump_buffer(u32 *size);

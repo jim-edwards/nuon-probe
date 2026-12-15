@@ -44,8 +44,14 @@ static int q_head, q_tail, q_count;
 static unsigned next_page_seq;
 static long last_page_field;
 
+/* Set once the pixmap is there, and cleared when it is given back: a DMA
+   to a pixmap the allocator could not find room for would go to address 0. */
+static int drawable;
+
 static void fill_block(int x, int y, long colour)
 {
+    if (!drawable)
+        return;
     _DMABiLinear(screen.dmaFlags | DMA_DIRECT_BIT, screen.memP,
                  (8 << 16) | x, (8 << 16) | y, (void *)colour);
 }
@@ -76,6 +82,7 @@ void screen_init(void)
     mmlPowerUpGraphics(&sys_res);
     mmlInitGC(&gc, &sys_res);
     mmlInitDisplayPixmaps(&screen, &sys_res, SCREEN_W, SCREEN_H, e888Alpha, 1, 0);
+    drawable = screen.memP != 0;
     for (y = 0; y < SCREEN_H; y += 8)
         for (x = 0; x < SCREEN_W; x += 8) {
             int status = y >= STATUS_Y0 && y < GRID_Y0 && x >= 16 && x < SCREEN_W - 16;
@@ -85,10 +92,25 @@ void screen_init(void)
     draw_finder(COLS - 4, 1);
     draw_finder(1, ROWS - 4);
     draw_finder(COLS - 4, ROWS - 4);
-    mmlSimpleVideoSetup(&screen, &sys_res, eTwoTapVideoFilter);
+    if (drawable)
+        mmlSimpleVideoSetup(&screen, &sys_res, eTwoTapVideoFilter);
 
+#ifndef PROBE_LINK
+    /* the link build shows no data pages */
     queue = _MemAlloc(QUEUE_WORDS * 4, 16, kMemSDRAM);
+#endif
     last_page_field = _VidSync(-1) - PAGE_FIELDS;
+}
+
+void screen_fini(void)
+{
+    if (queue)
+        _MemFree(queue);
+    queue = 0;
+    q_count = 0;
+    if (drawable)
+        mmlReleasePixmaps((mmlPixmap *)&screen, &sys_res, 1);
+    drawable = 0;
 }
 
 void screen_status(const char *line, int row)
@@ -102,7 +124,8 @@ void screen_status(const char *line, int row)
         fill_block(x, y, COL_GREY);
         fill_block(x, y + 6, COL_GREY);
     }
-    DebugWS(screen.dmaFlags, screen.memP, 24, y + 1, COL_WHITE, line);
+    if (drawable)
+        DebugWS(screen.dmaFlags, screen.memP, 24, y + 1, COL_WHITE, line);
 }
 
 void screen_page(const u32 *payload, int n, unsigned page_seq)

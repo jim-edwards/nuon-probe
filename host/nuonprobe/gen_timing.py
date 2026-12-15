@@ -257,8 +257,185 @@ def _dma_form(d):
                         "{@w}:", f"ld_s {ctl},r13", "nop", "and #$F,r13", "bra ne,{@w},nop"])
     # fewer loops for long transfers, to stay inside the video counter's wrap
     loops = 256 if d["longs"] < 64 else 64 if d["longs"] < 128 else 16
-    return Form(d["name"], [packet], d.get("repeat", 16), d.get("loops", loops),
+    form = Form(d["name"], [packet], d.get("repeat", 16), d.get("loops", loops),
                 tuple(d.get("mpes", (1, 2))), setup=setup, longs=d["longs"])
+    if "partner" in d:
+        # another MPE keeps that bus busy with DMA reads meanwhile
+        form.partner_mpe = d.get("partner_mpe", 2)
+        form.partner_entry = f"_t5_partner_{d['partner']}"
+    return form
+
+
+PARTNER_DMA_BASE = {"main": 0x40410000, "other": 0x80410000}
+
+
+def _partner_dma(bus):
+    """DMA reads of 64 longs on one bus, one after another, until stopped."""
+    ctl, ptr = ("mdmactl", "mdmacptr") if bus == "main" else ("odmactl", "odmacptr")
+    flags = 64 << 16 | DMA_READ
+
+    def body(asm):
+        for line in (f"mv_s #${DMA_CMD:08X},r17",
+                     f"mv_s #${flags:08X},r13", "st_s r13,(r17)",
+                     f"mv_s #${DMA_CMD + 4:08X},r16",
+                     f"mv_s #${PARTNER_DMA_BASE[bus]:08X},r13", "st_s r13,(r16)",
+                     f"mv_s #${DMA_CMD + 8:08X},r16", f"mv_s #${DMA_INTERNAL:08X},r13",
+                     "st_s r13,(r16)"):
+            asm(line)
+        top = asm.label("next")
+        asm(f"{top}:")
+        _dma_wait(asm, ctl)
+        asm(f"st_s r17,{ptr}")
+        act = asm.label("act")
+        for line in (f"{act}:", f"ld_s {ctl},r13", "nop", "and #$F,r13", f"bra ne,{act},nop",
+                     f"bra {top},nop"):
+            asm(line)
+    return test_block(f"_t5_partner_{bus}", body, done=False)
+
+
+# T4 on MPE 0: what the data cache does with stores ------------------------
+
+# MPE 0's data cache keeps its lines in data RAM from $20100000 (6 KB with
+# the BIOS's dcachectl), over RESULTS and the usual scratch areas. These
+# tests keep their own DMA commands and buffers above it.
+POLICY_WRITE_CMD, POLICY_READ_CMD = 0x20101800, 0x20101840
+POLICY_STAGE, POLICY_BACK = 0x20101900, 0x20101A00
+POLICY_VALUES = ["fill", "after_store", "memory_after_store", "after_dma_write",
+                 "memory_after_miss_store", "after_miss_store", "dcachectl",
+                 "memory_after_evict"]
+
+
+def _policy_dma(asm, cmd):
+    """Run the DMA command at cmd, on the bus that r18's address is on."""
+    asm(f"mv_s #${cmd:08X},r17")
+    other, done = asm.label("odma"), asm.label("dmadone")
+    asm("btst #31,r18")
+    asm(f"bra ne,{other},nop")
+    for ctl, ptr in (("mdmactl", "mdmacptr"), ("odmactl", "odmacptr")):
+        if ctl == "odmactl":
+            asm(f"{other}:")
+        _dma_wait(asm, ctl)
+        asm(f"st_s r17,{ptr}")
+        act = asm.label("act")
+        for line in (f"{act}:", f"ld_s {ctl},r13", "nop", "and #$F,r13", f"bra ne,{act},nop"):
+            asm(line)
+        if ctl == "mdmactl":
+            asm(f"bra {done},nop")
+    asm(f"{done}:")
+
+
+def _policy_fill(asm, first):
+    """16 words first, first + 1, ... at POLICY_STAGE."""
+    top = asm.label("fill")
+    for line in (f"mv_s #${POLICY_STAGE:08X},r15", f"mv_s #${first:08X},r13", "mv_s #16,r14",
+                 f"{top}:", "st_s r13,(r15)", "add #4,r15", "add #1,r13", "sub #1,r14",
+                 f"bra ne,{top},nop"):
+        asm(line)
+
+
+def _policy_evict(asm, start_reg):
+    """Load 24 KB from start_reg on, a line at a time: four times the data
+    cache, so every line it held, dirty or not, is replaced."""
+    top = asm.label("evict")
+    for line in (f"mv_s {start_reg},r15", "mv_s #768,r14", f"{top}:", "ld_s (r15),r13",
+                 "add #32,r15", "sub #1,r14", f"bra ne,{top},nop"):
+        asm(line)
+
+
+def _policy_test():
+    """Line A and line B of the runner's buffer start out holding a pattern
+    written by DMA, which does not go through the cache. Then: load A, store
+    to A, read A back by DMA (write-through or write-back), write A by DMA
+    and load it (does the cache see it), store to B without loading it
+    first (write miss), evict everything, and read A by DMA once more."""
+    def body(asm):
+        for line in (f"mv_s #${DUMP_PARAMS:08X},r1", "ld_s (r1),r18", "nop",
+                     "add #$8000,r18", "mv_s r18,r19", "add #$1000,r19"):
+            asm(line)
+        _policy_fill(asm, 0xA0000000)
+        for cmd, flags in ((POLICY_WRITE_CMD, 16 << 16), (POLICY_READ_CMD, 16 << 16 | DMA_READ)):
+            for line in (f"mv_s #${cmd:08X},r16", f"mv_s #${flags:08X},r13", "st_s r13,(r16)",
+                         f"mv_s #${cmd + 8:08X},r16",
+                         f"mv_s #${POLICY_STAGE if cmd == POLICY_WRITE_CMD else POLICY_BACK:08X},r13",
+                         "st_s r13,(r16)"):
+                asm(line)
+
+        def external(cmd, reg):
+            asm(f"mv_s #${cmd + 4:08X},r16")
+            asm(f"st_s {reg},(r16)")
+
+        def read_back(reg, dst):
+            external(POLICY_READ_CMD, reg)
+            _policy_dma(asm, POLICY_READ_CMD)
+            asm(f"mv_s #${POLICY_BACK:08X},r15")
+            asm(f"ld_s (r15),{dst}")
+            asm("nop")
+
+        external(POLICY_WRITE_CMD, "r18")
+        _policy_dma(asm, POLICY_WRITE_CMD)
+        external(POLICY_WRITE_CMD, "r19")
+        _policy_dma(asm, POLICY_WRITE_CMD)
+        for line in ("ld_s (r18),r24", "nop",
+                     "mv_s #$11111111,r13", "st_s r13,(r18)",
+                     "ld_s (r18),r25", "nop"):
+            asm(line)
+        read_back("r18", "r26")
+        _policy_fill(asm, 0xB0000000)
+        external(POLICY_WRITE_CMD, "r18")
+        _policy_dma(asm, POLICY_WRITE_CMD)
+        for line in ("ld_s (r18),r27", "nop", "mv_s #$22222222,r13", "st_s r13,(r19)"):
+            asm(line)
+        read_back("r19", "r28")
+        for line in ("ld_s (r19),r29", "nop", "ld_s dcachectl,r30", "nop",
+                     "mv_s r18,r23", "add #$2000,r23"):
+            asm(line)
+        _policy_evict(asm, "r23")
+        read_back("r18", "r31")
+        for i, reg in enumerate(("r24", "r25", "r26", "r27", "r28", "r29", "r30", "r31")):
+            asm.store(reg, i)
+    return test_block("_t4_store_policy", body)
+
+
+def _evict_test():
+    """Leaves nothing of the runner's buffer in MPE 0's cache: the runner
+    frees the buffer at the end, and a dirty line written back later would
+    land in someone else's memory."""
+    def body(asm):
+        for line in (f"mv_s #${DUMP_PARAMS:08X},r1", "ld_s (r1),r18", "nop",
+                     "mv_s r18,r23", "add #$A000,r23"):
+            asm(line)
+        _policy_evict(asm, "r23")
+    return test_block("_t4_evict", body)
+
+
+def _store_alloc_forms():
+    """Stores to 64 lines (or loads, or nothing), then one timed pass of
+    loads over the same lines: hits if a store miss brings its line in."""
+    forms = []
+    for name, offset, touch in (("store_alloc", 0x4000, "st_s r20,(r19)"),
+                                ("load_alloc", 0x5000, "ld_s (r19),r13"),
+                                ("cold_lines", 0x6000, None)):
+        setup = [f"mv_s #${DUMP_PARAMS:08X},r1", "ld_s (r1),r19", "nop",
+                 f"add #${offset:X},r19", "mv_s r19,r18"]
+        if touch:
+            label = f"_t4_{name}_touch"
+            setup += ["mv_s #64,r14", f"{label}:", touch, "add #32,r19", "sub #1,r14",
+                      f"bra ne,{label},nop", "mv_s r18,r19"]
+        forms.append(Form(name, ["ld_s ({m}),{b}", "add #32,{m}"], repeat=64, loops=1,
+                          mpes=(0,), setup=tuple(setup)))
+    return forms
+
+
+def generate_t4_extra():
+    """The store tests, as assembly and test definitions."""
+    asm = _policy_test() + _evict_test()
+    tests = [{"id": 0x400, "name": "store_policy_mpe0", "group": 4, "mpe": 0,
+              "entry": "_t4_store_policy", "kind": "functional", "risk": 4,
+              "values": POLICY_VALUES},
+             # after every other T4 test
+             {"id": 0x7FF0, "name": "evict_mpe0", "group": 4, "mpe": 0,
+              "entry": "_t4_evict", "kind": "functional", "risk": 4, "values": []}]
+    return asm, tests
 
 
 def _packet(asm, text):
@@ -288,10 +465,16 @@ def _packet(asm, text):
         asm(f"{nxt}:")
 
 
+def _regs(line):
+    for key, reg in REGS.items():
+        line = line.replace(key, reg)
+    return line
+
+
 def _timed_form(form):
     def body(asm):
         for line in _init(form.base) + list(form.setup):
-            asm(line)
+            asm(_regs(line))
         asm.short_stamp(0, hold=True)
         asm(f"mv_s #{form.loops},r12")
         asm(f"{asm.entry}_body:")
@@ -320,7 +503,7 @@ def _timed_form(form):
             # there, and disc 1.2's store_load read it at every distance.
             for line in ([f"mv_s #${form.base:08X},r19", "mv_s #0,r20", "st_s r20,(r19)"]
                          + _init(form.base) + list(form.setup)):
-                asm(line)
+                asm(_regs(line))
             for packet in form.packets:
                 _packet(asm, packet)
             # The store starts with an mv_s. Straight after a load, the
@@ -330,7 +513,7 @@ def _timed_form(form):
             asm("nop")
             asm.store(REGS.get(form.observe, form.observe), len(TIMING_VALUES))
         for line in form.teardown:
-            asm(line)
+            asm(_regs(line))
     return body
 
 
@@ -597,14 +780,16 @@ DUMP_REGIONS = [
     ("dtags_ld", 0x20400000, 0x2000, "ld", (0,)),
     ("itags_ld", 0x20480000, 0x2000, "ld", (0,)),
     # Control registers, skipping commxmit/commrecv: reading commrecv's last
-    # word clears the receive flag.
-    ("ctlreg_lo", 0x20500000, 0x800, "ld", (1,)),
-    ("ctlreg_hi", 0x20500900, 0x700, "ld", (1,)),
-    ("irom_dma_mpe2", 0x21200000, 0x10000, "dma_main", (1,)),
-    # The whole flash is already dumped from the chip; 64 KB is enough to
-    # check where it appears, and keeps the dumps short enough for video.
-    ("flash", 0xF0000000, 0x10000, "dma_other", (1,)),
-    ("sram0", 0x90000000, 0x10000, "dma_other", (1,)),
+    # word clears the receive flag. Disc 1.2 read MPE 1's.
+    ("ctlreg_lo", 0x20500000, 0x800, "ld", (0, 1, 2)),
+    ("ctlreg_hi", 0x20500900, 0x700, "ld", (0, 1, 2)),
+    # These three DMAs never finished on discs 1.2 and 1.3, and left MPE 1's
+    # DMA stuck until the player was switched off. Disc 1.4 runs on a player
+    # that has to stay up for the debugger, so they run on no MPE; their
+    # entries stay, to keep the other dumps' ids.
+    ("irom_dma_mpe2", 0x21200000, 0x10000, "dma_main", ()),
+    ("flash", 0xF0000000, 0x10000, "dma_other", ()),
+    ("sram0", 0x90000000, 0x10000, "dma_other", ()),
     # The data ROM again, the other way: if it matches dtrom_ld, dma_local
     # reads local memory faithfully.
     ("dtrom_dma", 0x20000000, 0x4000, "dma_local", (0,)),
@@ -752,7 +937,17 @@ def main(argv=None):
     (out / "t1_timebase.s").write_text(generate_t1())
     for name, group in (("t2_instructions", 2), ("t3_hazards", 3), ("t4_memory", 4),
                         ("t5_dma", 5)):
-        asm, tests = generate_forms(load_forms(Path(args.forms_dir) / f"{name}.toml"), group)
+        forms = load_forms(Path(args.forms_dir) / f"{name}.toml")
+        if group == 4:
+            forms += _store_alloc_forms()
+        asm, tests = generate_forms(forms, group)
+        if group == 4:
+            extra_asm, extra_tests = generate_t4_extra()
+            asm += extra_asm
+            tests += extra_tests
+        if group == 5:
+            asm += "".join(_partner_dma(bus) for bus in sorted(
+                {f.partner_entry.rsplit("_", 1)[1] for f in forms if f.partner_entry}))
         (out / f"{name}.s").write_text(asm)
         write_tests_toml(tests, out / f"{name}.toml")
     for name, gen in (("t6_comm", generate_t6), ("t7_irq", generate_t7),

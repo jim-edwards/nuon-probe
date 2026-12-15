@@ -15,6 +15,9 @@
 
 void screen_init(void);
 
+/* Give the screen's memory back (the link build). */
+void screen_fini(void);
+
 /* Replace one status row (0 to STATUS_ROWS-1). */
 void screen_status(const char *line, int row);
 

@@ -14,16 +14,20 @@ export PATH := $(PATH):$(SDK)/bin/linux:$(VMLABS)/bin/linux
 include $(VMLABS)/util/nuon_build_tools.mk
 
 # B is the output directory. NUANCE=1 adds the nuance_only tests, for runs
-# in the emulator; the burned disc is built without them.
+# in the emulator; the burned disc is built without them. LINK=1 builds
+# probe.elf, for a debugger to load and run on a player (docs/link-run.md):
+# its results stay in memory instead of going out on S/PDIF and video.
 B ?= ../build
 NUANCE ?= 0
+LINK ?= 0
 O := $(B)/obj
 SUITE_FLAGS := $(if $(filter 1,$(NUANCE)),--nuance,)
 
 # NUON.CD may not exceed 4.5 MB.
 NUON_CD_LIMIT := 4718592
 
-CFLAGS = -O2 -g -mreopt -Wall $(if $(filter 1,$(NUANCE)),-DPROBE_NUANCE,)
+CFLAGS = -O2 -g -mreopt -Wall $(if $(filter 1,$(NUANCE)),-DPROBE_NUANCE,) \
+	$(if $(filter 1,$(LINK)),-DPROBE_LINK,)
 LIBS = -lmml2d -lmutil
 
 PYTHON ?= python3
@@ -32,14 +36,22 @@ PYTHON ?= python3
 GEN := t0_video t1_timebase t2_instructions t3_hazards t4_memory t5_dma \
 	t6_comm t7_irq t8_functional t9_dumps
 
-OBJ := $(O)/main.o $(O)/frame.o $(O)/out_audio.o $(O)/audio_isr.o $(O)/screen.o \
+OUT_OBJ := $(if $(filter 1,$(LINK)),$(O)/out_link.o,$(O)/out_audio.o $(O)/audio_isr.o)
+
+OBJ := $(O)/main.o $(O)/frame.o $(OUT_OBJ) $(O)/screen.o \
 	$(O)/tests_self.o $(O)/mpe.o $(O)/monitor.o $(O)/suite_table.o \
 	$(patsubst asm/%.s,$(O)/%.o,$(wildcard asm/*.s)) \
 	$(patsubst %,$(O)/gen_%.o,$(GEN))
 
 
 .PHONY: all
-all: $(B)/NUON.CD
+all: $(if $(filter 1,$(LINK)),$(B)/probe.elf,$(B)/NUON.CD)
+
+# nuon-cof2elf, from nuon-llvm, gives the debugger an ELF file with the
+# COFF file's symbols.
+COF2ELF ?= nuon-cof2elf
+$(B)/probe.elf: $(B)/probe.cof
+	$(COF2ELF) -o $@ $<
 
 $(B)/NUON.CD: $(B)/cd_app.cof
 	cd $(B) && rm -f NUON.CD && CreateNuonCD

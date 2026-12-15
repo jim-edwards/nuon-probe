@@ -14,6 +14,9 @@
 #include "monitor.h"
 #include "mpe.h"
 #include "out_audio.h"
+#ifdef PROBE_LINK
+#include "out_link.h"
+#endif
 #include "screen.h"
 #include "tests_self.h"
 
@@ -41,9 +44,14 @@ static void send_run_header(void)
     u32 header[4];
     int i;
 
+#ifndef PROBE_LINK
     frame_channel_pattern(pattern);
     for (i = 0; i < 3; i++)
         out_frame(FT_CHANNEL_TEST, pattern, CHANNEL_PATTERN_WORDS);
+#else
+    (void)pattern;
+    (void)i;
+#endif
     header[0] = PROBE_VERSION;
     header[1] = boot_nonce();
     header[2] = suite_hash;
@@ -191,7 +199,7 @@ int main(void)
     screen_status(line, 0);
 
     if (out_init() < 0) {
-        screen_status("audio: out of memory", 1);
+        screen_status("output: out of memory", 1);
         for (;;)
             ;
     }
@@ -199,7 +207,12 @@ int main(void)
     screen_status(line, 1);
     send_run_header();
 
+#ifdef PROBE_LINK
+    /* Loaded by a debugger: no menu, and no monitor afterwards. */
+    monitor_first = 0;
+#else
     monitor_first = skip_menu();
+#endif
     mpe_setup();
     {
         u32 size, at = mpe_dump_buffer(&size);
@@ -207,13 +220,21 @@ int main(void)
         msprintf(line, "dump buffer %ld KB at %08lx", (long)(size / 1024), (long)at);
         out_log(line);
     }
-#ifndef PROBE_NUANCE
+#if !defined(PROBE_NUANCE) && !defined(PROBE_LINK)
     /* The N501's S/PDIF did not arrive bit-exact, so the dumps go on the
        screen as well. The emulator build would take too long to show them. */
     out_set_video_dumps(1);
 #endif
     if (!monitor_first)
         run_suite();
+#ifdef PROBE_LINK
+    /* The debugger loads the next program into this one's place: leave
+       nothing allocated behind. */
+    mpe_finish();
+    screen_fini();
+    out_link_finish();
+#else
     monitor_run();
+#endif
     return 0;
 }

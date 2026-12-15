@@ -1,7 +1,8 @@
 # Copyright (c) 2026 Jim Edwards. BSD-3-Clause, see LICENSE.
-"""python3 -m nuonprobe capture | decode | compare
+"""python3 -m nuonprobe capture | link-run | decode | compare
 
 capture   record S/PDIF and component video from the player into a run dir
+link-run  run the link build on a player through the debugger, then decode
 decode    turn a run dir's captures into results.json and dumps/
 compare   list the tests whose results differ between two runs
 """
@@ -16,7 +17,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from . import results
+from . import linkrun, results
 from .frames import CHANNEL_TEST, RESULT, FrameDecoder, channel_pattern
 from .pcm import check_channel, iter_words, swap_words
 from .video import decode_frames_from_video, pages_to_words
@@ -95,6 +96,8 @@ def _results_payloads(frames):
 def decode(run_dir, suite, chunk_words=1 << 20):
     """Both captures to one results dict; dumps are written under run_dir."""
     run_dir = Path(run_dir)
+    if (run_dir / "link.bin").exists():
+        return _decode_link(run_dir, suite)
     channel = {"spdif": "absent", "video": "absent"}
     audio_frames = video_frames = []
     audio = _audio_path(run_dir)
@@ -117,6 +120,20 @@ def decode(run_dir, suite, chunk_words=1 << 20):
         # every result the screen showed must match the audio
         audio = set(_results_payloads(audio_frames))
         r["video_agrees"] = all(p in audio for p in _results_payloads(video_frames))
+    r["dumps"] = results.reassemble_dumps(frames, suite, run_dir)
+    results.save(r, run_dir)
+    return r
+
+
+def _decode_link(run_dir, suite):
+    """A link run's frames, read from the player's memory."""
+    frames = linkrun.frames_from_log(run_dir / "link.bin")
+    r = results.build(frames, suite)
+    r["run_id"] = run_dir.name
+    r["captured"] = datetime.datetime.fromtimestamp(
+        (run_dir / "link.bin").stat().st_mtime).isoformat()
+    r["channel"] = {"link": "ok"}
+    r["from"] = "link"
     r["dumps"] = results.reassemble_dumps(frames, suite, run_dir)
     results.save(r, run_dir)
     return r
@@ -157,6 +174,12 @@ def main(argv=None):
     d = sub.add_parser("decode", help="decode a run directory")
     d.add_argument("run_dir", type=Path)
     d.add_argument("--suite", type=Path, default=ROOT / "build" / "suite.json")
+    lr = sub.add_parser("link-run", help="run the link build through the debugger")
+    lr.add_argument("--out", required=True, type=Path)
+    lr.add_argument("--elf", type=Path, default=ROOT / "build" / "link" / "probe.elf")
+    lr.add_argument("--suite", type=Path, default=ROOT / "build" / "link" / "suite.json")
+    lr.add_argument("--timeout", type=int, default=1800)
+    lr.add_argument("--tools", help="a directory with nuon-llvm's llvm-mc, for nuondbg")
     m = sub.add_parser("compare", help="compare two decoded runs")
     m.add_argument("a", type=Path)
     m.add_argument("b", type=Path)
@@ -164,6 +187,13 @@ def main(argv=None):
 
     if args.cmd == "capture":
         capture(load_lab(args.lab), args.out, args.seconds, args.power_cycle)
+    elif args.cmd == "link-run":
+        info = linkrun.run(args.elf, args.out, args.timeout, args.tools)
+        print(f"probe_link: {info['words']} words at {info['log']:08x}, {info['lost']} lost")
+        r = decode(args.out, json.loads(args.suite.read_text()))
+        summary = _summary(r)
+        (Path(args.out) / "summary.txt").write_text(summary + "\n")
+        print(summary)
     elif args.cmd == "decode":
         r = decode(args.run_dir, json.loads(args.suite.read_text()))
         summary = _summary(r)

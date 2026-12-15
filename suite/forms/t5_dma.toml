@@ -114,3 +114,41 @@ read = false
 longs = 64
 base = 0x21100800
 mpes = [1]
+
+# Disc 1.4: the same 64-long reads on MPE 1 while MPE 2 keeps a bus busy
+# with 64-long DMA reads of its own, one after another.
+[[dma]]
+name = "main_read_64_vs_main"
+bus = "main"
+read = true
+longs = 64
+base = 0x40400000
+mpes = [1]
+partner = "main"
+
+[[dma]]
+name = "main_read_64_vs_other"
+bus = "main"
+read = true
+longs = 64
+base = 0x40400000
+mpes = [1]
+partner = "other"
+
+[[dma]]
+name = "other_read_64_vs_other"
+bus = "other"
+read = true
+longs = 64
+base = 0x80400000
+mpes = [1]
+partner = "other"
+
+[[dma]]
+name = "other_read_64_vs_main"
+bus = "other"
+read = true
+longs = 64
+base = 0x80400000
+mpes = [1]
+partner = "main"

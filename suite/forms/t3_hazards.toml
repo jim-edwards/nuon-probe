@@ -100,3 +100,82 @@ name = "load_ctl_store"
 producer = "ld_s ({m}),{b}"
 consumer = "st_s {a},rx"
 distances = [0]
+
+# Disc 1.4: flags, and the other producers' latencies. {c} is 3 before the
+# observe run; each consumer adds the producer's result to it, or branches
+# on its flags, so the observed value tells the old result from the new.
+
+# cmp {b},{a} in setup clears Z (1 - 2); the producer sets it. With the new
+# flags the branch skips the add: 3. With the old ones: 19.
+[[hazard]]
+name = "flags_branch"
+observe = "{c}"
+setup = ["cmp {b},{a}"]
+producer = "cmp {a},{a}"
+consumer = "bra eq,{@t},nop\nadd #16,{c}\n{@t}:"
+distances = [0, 1, 2, 3]
+
+# add in setup clears C (1 + 2); the producer borrows (1 - 2) and sets it.
+# addwc then gives 3 + 4 + C: 8 with the new carry, 7 with the old one.
+[[hazard]]
+name = "carry_addwc"
+observe = "{c}"
+setup = ["add {a},{b}"]
+producer = "sub #2,{a}"
+consumer = "addwc {d},{c}"
+distances = [0, 1, 2, 3]
+
+[[hazard]]
+name = "dotp_alu"
+observe = "{c}"
+producer = "dotp {va},{vb},>>#16,{b}"
+consumer = "add {b},{c}"
+distances = [0, 1, 2, 3]
+
+# >>#14 makes the product differ from the multiplicand: r28 goes from
+# $10000 to $40000.
+[[hazard]]
+name = "mul_p_alu"
+observe = "{c}"
+producer = "mul_p {va},{vb},>>#14,{vb}"
+consumer = "add r28,{c}"
+distances = [0, 1, 2, 3]
+
+[[hazard]]
+name = "mul_sv_alu"
+observe = "{c}"
+producer = "mul_sv {va},{vb},>>#14,{vb}"
+consumer = "add r28,{c}"
+distances = [0, 1, 2, 3]
+
+# The scratch data RAM holds zeros: each load replaces a non-zero register.
+[[hazard]]
+name = "ld_b_use"
+observe = "{c}"
+producer = "ld_b ({m}),{b}"
+consumer = "add {b},{c}"
+distances = [0, 1, 2, 3]
+
+[[hazard]]
+name = "ld_w_use"
+observe = "{c}"
+producer = "ld_w ({m}),{b}"
+consumer = "add {b},{c}"
+distances = [0, 1, 2, 3]
+
+[[hazard]]
+name = "ld_sv_use"
+observe = "{c}"
+producer = "ld_sv ({m}),{vb}"
+consumer = "add r28,{c}"
+distances = [0, 1, 2, 3]
+
+# A pixel of zeros can load as r28's old value, so this one loads a 32-bit
+# pixel (linpixctl type 4) holding a pattern.
+[[hazard]]
+name = "ld_p_use"
+observe = "{c}"
+setup = ["st_s #$00400000,linpixctl", "mv_s #$7F5A3C20,{d}", "st_s {d},({m})"]
+producer = "ld_p ({m}),{vb}"
+consumer = "add r28,{c}"
+distances = [0, 1, 2, 3]
