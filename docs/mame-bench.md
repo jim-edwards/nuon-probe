@@ -123,11 +123,8 @@ Every instruction's result and flags, and every instruction timing the
 probe measures (one tick per packet, two more when a taken branch has the
 `nop` form, results of loads and multiplies a tick late), match the player.
 
-Two things the player does that the manual does not say:
-
-- Without chrominance normalisation, `st_p` saturates chroma to 0..255 as
-  it does luma, not to -128..127.
-- Bilinear addressing divides the width by the mipmap's power of two as
-  well as the index registers.
+One thing the player does differently from the manual: without
+chrominance normalisation, `st_p` saturates chroma to 0..255 as it does
+luma, not to -128..127.
 
 Next: the caches, DMA and interrupts.
