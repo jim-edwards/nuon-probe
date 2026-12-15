@@ -36,6 +36,30 @@ class ElfTest(unittest.TestCase):
         self.assertTrue(all(t["mpe"] in (0, 1, 2) for t in tests))
 
 
+MAME = Path.home() / "sand" / "mame" / "n501"
+ROMS = Path.home() / "sand" / "nuon" / "roms"
+DONE = "8a227a72dc05" "8900807fdc3c" "cc20" "f001" "8100" "8100"
+
+
+@unittest.skipUnless(MAME.exists() and ROMS.exists(), "MAME n501 build not found")
+class MameTest(unittest.TestCase):
+    def run_tests(self, tests):
+        with tempfile.TemporaryDirectory() as d:
+            data = Path(d) / "data.lua"
+            mamebench.write_lua_data(tests, data, mamebench.dump_params({}))
+            return mamebench.parse_output(mamebench.run_mame(MAME, ROMS, data, Path(d) / "out.txt"))
+
+    def test_a_stopped_mpe_leaves_no_load_in_flight(self):
+        # mv_s #$20100000,r1 ; ld_s (r1),r2 ; then a word that is no
+        # instruction, which stops the MPE with the load still on its way
+        stops = {"name": "stops", "mpe": 1, "code": bytes.fromhex("890080" "00dc20" "c822" "a000"),
+                 "nvalues": 0, "timeout_ms": 5}
+        done = {"name": "done", "mpe": 1, "code": bytes.fromhex(DONE), "nvalues": 0, "timeout_ms": 5}
+        got = self.run_tests([stops, done])
+        self.assertEqual(got["stops"]["status"], "timeout")
+        self.assertEqual(got["done"]["status"], "ok")
+
+
 class OutputTest(unittest.TestCase):
     def test_parse_output(self):
         got = mamebench.parse_output([
