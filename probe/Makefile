@@ -16,15 +16,17 @@ include $(VMLABS)/util/nuon_build_tools.mk
 # B is the output directory. NUANCE=1 adds the nuance_only tests, for runs
 # in the emulator; the burned disc is built without them. With NUANCE=1,
 # PLAYER_ONLY=1 keeps the player_only tests, for a Nuance core that runs
-# them. LINK=1 builds probe.elf, for a debugger to load and run on a
-# player (docs/link-run.md): its results stay in memory instead of going
-# out on S/PDIF and video.
+# them. ONLY=pattern builds only the tests whose names match, including
+# the on_request ones left out otherwise. LINK=1 builds probe.elf, for a
+# debugger to load and run on a player (docs/link-run.md): its results stay
+# in memory instead of going out on S/PDIF and video.
 B ?= ../build
 NUANCE ?= 0
 LINK ?= 0
 O := $(B)/obj
 SUITE_FLAGS := $(if $(filter 1,$(NUANCE)),--nuance,)
-TABLE_FLAGS := $(SUITE_FLAGS) $(if $(filter 1,$(PLAYER_ONLY)),--player-only-too,)
+TABLE_FLAGS := $(SUITE_FLAGS) $(if $(filter 1,$(PLAYER_ONLY)),--player-only-too,) \
+	$(if $(ONLY),--only '$(ONLY)',)
 
 # NUON.CD may not exceed 4.5 MB.
 NUON_CD_LIMIT := 4718592

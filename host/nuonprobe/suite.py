@@ -16,11 +16,14 @@ Each [[test]] has:
     expect_fault   optional: in Nuance this test is expected to fault
     nuance_only    optional: left out of the burned disc
     player_only    optional: left out of the emulator build (it crashes Nuance)
+    on_request     optional: left out unless named by --only (it may hang the
+                   player)
     partner_mpe, partner_entry
                 optional: another MPE test started first and stopped after
 """
 
 import json
+import re
 import tomllib
 import zlib
 from dataclasses import asdict, dataclass, field
@@ -50,6 +53,7 @@ class Test:
     expect_fault: bool = False
     nuance_only: bool = False
     player_only: bool = False
+    on_request: bool = False
     partner_mpe: object = None
     partner_entry: str = ""
     source: str = ""
@@ -91,11 +95,17 @@ class Suite:
         self.tests = tests
         # an emulator build with the player_only tests, for a fixed core
         self.player_only_too = False
+        # a pattern: build only the tests whose names match, on_request or not
+        self.only = None
 
     def ordered(self, nuance=False):
         tests = [t for t in self.tests
                  if (t.player_only and (not nuance or self.player_only_too))
                  or (not t.player_only and (nuance or not t.nuance_only))]
+        if self.only:
+            tests = [t for t in tests if re.search(self.only, t.name)]
+        else:
+            tests = [t for t in tests if not t.on_request]
         return sorted(tests, key=lambda t: (t.risk, t.group, t.id))
 
     def hash(self, nuance=False):
@@ -178,9 +188,11 @@ def main(argv=None):
     p.add_argument("--extra", action="append", default=[], help="directory of generated tests")
     p.add_argument("--player-only-too", action="store_true",
                    help="with --nuance, keep the player_only tests too")
+    p.add_argument("--only", help="build only the tests whose names match this pattern")
     args = p.parse_args(argv)
     suite = load_suite(args.suite_dir, args.extra)
     suite.player_only_too = args.player_only_too
+    suite.only = args.only
     generate_table(suite, args.table_s, args.nuance)
     generate_json(suite, args.suite_json, args.nuance)
 

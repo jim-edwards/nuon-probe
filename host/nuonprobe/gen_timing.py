@@ -742,6 +742,41 @@ def _window_test(addr, offset):
     return body
 
 
+# Disc 1.12: does SDRAM repeat above its 8 MB? MPE 0 loads a word it knows,
+# then the word the offset above it. On the Main Bus that is a marker DMA
+# has written into the runner's buffer; on the System Bus a word of the
+# BIOS's code. A load where nothing is fitted may hang the player, so these
+# are built only on request (ONLY=^mirror_). The System Bus stops below
+# $90000000, where DMA never finished on discs 1.2 and 1.3.
+MIRROR_MARKER = 0xD1A5C0DE
+MIRROR_OFFSETS = {"main": [0x800000 << i for i in range(7)],      # 8 MB to 512 MB
+                  "sys": [0x800000 << i for i in range(5)]}       # 8 MB to 128 MB
+MIRROR_SYS_WORD = 0x80785000
+MIRROR_CMD, MIRROR_STAGE = 0x20101800, 0x20101840
+
+
+def _mirror_test(bus, offset):
+    def body(asm):
+        if bus == "main":
+            for line in (f"mv_s #${DUMP_PARAMS:08X},r1", "ld_s (r1),r18", "nop",
+                         "add #$60000,r18", f"mv_s #${MIRROR_STAGE:08X},r15",
+                         f"mv_s #${MIRROR_MARKER:08X},r13", "st_s r13,(r15)",
+                         f"mv_s #${MIRROR_CMD:08X},r16", f"mv_s #${1 << 16:08X},r13",
+                         "st_s r13,(r16)", "add #4,r16", "st_s r18,(r16)", "add #4,r16",
+                         f"mv_s #${MIRROR_STAGE:08X},r13", "st_s r13,(r16)"):
+                asm(line)
+            _policy_dma(asm, MIRROR_CMD)
+        else:
+            asm(f"mv_s #${MIRROR_SYS_WORD:08X},r18")
+        for line in ("ld_s (r18),r24", "nop", "mv_s r18,r19", f"add #${offset:X},r19",
+                     "ld_s (r19),r25", "nop"):
+            asm(line)
+        asm.store("r18", 0)
+        asm.store("r24", 1)
+        asm.store("r25", 2)
+    return body
+
+
 def generate_t4_extra():
     """The store tests, as assembly and test definitions."""
     asm = _policy_test() + _evict_test() + _icache_test("_t4_icache")
@@ -766,6 +801,17 @@ def generate_t4_extra():
                     "params": {"address": addr, "offset": offset},
                     # a hole faults, and the runner waits this long to see it
                     "timeout_us": 200_000})
+    mirror_tests = []
+    for b, (bus, offsets) in enumerate(MIRROR_OFFSETS.items()):
+        for o, offset in enumerate(offsets):
+            entry = f"_t4_mirror_{bus}_{offset >> 20}M"
+            asm += test_block(entry, _mirror_test(bus, offset))
+            mirror_tests.append({
+                "id": 0x500 + b * 16 + o, "name": f"mirror_{bus}_{offset >> 20}M_mpe0",
+                "group": 4, "mpe": 0, "entry": entry, "kind": "functional", "risk": 9,
+                "values": ["address", "own", "at_offset"],
+                "params": {"bus": bus, "offset": offset}, "timeout_us": 200_000,
+                "on_request": True})
     trace_tests = []
     for i, pattern in enumerate(TRACE_PATTERNS):
         entry = f"_t4_trace_{pattern}"
@@ -780,7 +826,7 @@ def generate_t4_extra():
              {"id": 0x410, "name": "icache_mpe0", "group": 4, "mpe": 0,
               "entry": "_t4_icache", "kind": "functional", "risk": 4,
               "values": icache_value_names()},
-             *trace_tests, *dctag_tests, *window_tests,
+             *trace_tests, *dctag_tests, *window_tests, *mirror_tests,
              # after every other T4 test
              {"id": 0x7FF0, "name": "evict_mpe0", "group": 4, "mpe": 0,
               "entry": "_t4_evict", "kind": "functional", "risk": 4, "values": []}]
