@@ -426,6 +426,30 @@ def _store_alloc_forms():
     return forms
 
 
+# Disc 1.6: access patterns over four lines of one set (A, B, C, D, 2 KB
+# apart) whose miss rates tell the replacement policies apart. In a 3-way
+# set, ABCABD misses 1/3 of the time with LRU, 2/3 with FIFO and about
+# 0.45 at random; ABCAD 0.6, 0.8 and 0.43.
+REPLACE_PATTERNS = ["ABCABD", "ABCAD", "ABACAD"]
+
+
+def _replace_forms():
+    forms = []
+    for pattern in REPLACE_PATTERNS:
+        packets, at = [], 0
+        for i, line in enumerate(pattern):
+            offset = (ord(line) - ord("A")) * 0x800
+            if offset != at:
+                packets.append(f"add #{offset - at},{{m}}" if offset > at
+                               else f"sub #{at - offset},{{m}}")
+            packets.append("ld_s ({m}),{b}")
+            at = offset
+        packets.append("nop")  # no mv_s straight after the last load
+        forms.append(Form(f"replace_{pattern}", packets, repeat=1, loops=512, mpes=(0,),
+                          base=0x40400000, per_loop=("mv_s r18,{m}",)))
+    return forms
+
+
 def _ways_forms():
     """Loads from n lines one way-size (2 KB) apart, round and round: they
     all fall in one set of MPE 0's three-way data cache."""
@@ -895,7 +919,12 @@ def _t8v_test(op_index, packet, result):
 # types can be stored (the manual); types 5 and 6 carry Z.
 PIXEL_TYPES = [("type2", 2 << 20, False, False), ("type2_chnorm", 1 << 28 | 2 << 20, False, False),
                ("type4", 4 << 20, False, True), ("type5", 5 << 20, True, True),
-               ("type6", 6 << 20, True, True)]
+               ("type6", 6 << 20, True, True),
+               # disc 1.6
+               ("type4_z", 4 << 20, True, True), ("type4_chnorm", 1 << 28 | 4 << 20, True, True),
+               ("type6_chnorm", 1 << 28 | 6 << 20, True, True),
+               ("type1", 1 << 20, False, False), ("type3", 3 << 20, False, False)]
+PIXEL_CLUTBASE = 0x20100C00  # set for every pixel test; the CLUT types use it
 PIXEL_SETS = 16
 PIXEL_SEED = 0x91C5E100
 PIXEL_LOAD, PIXEL_STORE = SCRATCH, SCRATCH + 0x100
@@ -913,7 +942,8 @@ def _pixel_test(index, linpixctl, z, store):
     v3's words as a pixel; stores write v2 as one into cleared memory, which
     is then read back as words."""
     def body(asm):
-        for line in (f"mv_s #${linpixctl:08X},r23", "st_s r23,linpixctl", "nop",
+        for line in (f"mv_s #${PIXEL_CLUTBASE:08X},r23", "st_s r23,clutbase",
+                     f"mv_s #${linpixctl:08X},r23", "st_s r23,linpixctl", "nop",
                      "ld_s linpixctl,r23", "nop", "nop"):
             asm(line)
         asm.store("r23", 0)
@@ -941,6 +971,66 @@ def _pixel_test(index, linpixctl, z, store):
     return body
 
 
+# Disc 1.6: which pixel ld_p (xy) and (uv) read. Data RAM from XY_TABLE holds
+# 256 words, word i = (2i) << 16 | (2i + 1), so every halfword is its own
+# index and a 32-bit pixel's Y and Cr give 2i: the elements loaded say where
+# from. Each config sets the control register and the base, then loads at
+# each (x, y) in 16.16.
+XY_TABLE = SCRATCH
+T4, T2, T6 = 4 << 20, 2 << 20, 6 << 20
+_PTS = [(0, 0), (1, 0), (2, 0), (15, 0), (0, 1), (1, 1), (3, 2), (15, 3),
+        (0x18000, 0), (0, 0x2C000), (0xFFFF, 0), (0, 0)]
+XY_CONFIGS = [
+    ("w16", "xy", T4 | 16, _PTS),
+    ("w8", "xy", T4 | 8, [(0, 1), (7, 1), (8, 0), (3, 3), (1, 7), (9, 2)]),
+    ("w0", "xy", T4 | 0, [(3, 5), (0, 9), (7, 1)]),
+    ("w4", "xy", T4 | 4, [(1, 1), (3, 2), (5, 0), (0, 7)]),
+    ("mip1", "xy", T4 | 1 << 24 | 16, [(0x20000, 0), (0x10000, 0), (0x60000, 0x40000),
+                                       (0x30000, 0x20000)]),
+    ("mip2", "xy", T4 | 2 << 24 | 16, [(0x40000, 0), (0x20000, 0), (0xC0000, 0x80000)]),
+    ("xtile12", "xy", T4 | 12 << 16 | 16, [(21, 0), (16, 1), (0x7FFF, 2)]),
+    ("ytile12", "xy", T4 | 12 << 12 | 16, [(0, 17), (3, 21), (1, 0x7FFF)]),
+    ("xrev", "xy", T4 | 1 << 30 | 16, [(0x8000, 0), (0x4000, 0), (0xC000, 1), (0x1000, 0)]),
+    ("type2_w16", "xy", T2 | 16, [(0, 0), (1, 0), (2, 0), (5, 1), (15, 2)]),
+    ("type6_w16", "xy", T6 | 16, [(0, 0), (1, 0), (1, 1), (7, 2)]),
+    ("uv_w16", "uv", T4 | 16, [(0, 0), (1, 0), (3, 2), (15, 3), (0x18000, 0)]),
+]
+
+
+def xy_value_names(points):
+    return ["ctl", "pad1", "pad2", "pad3"] + [f"p{k}_e{e}" for k in range(len(points))
+                                              for e in range(3)]
+
+
+def _xy_point(v):
+    """An (x, y) entry: small ints are whole pixels, else already 16.16."""
+    return v << 16 if v < 0x100 or v in (0x7FFF, 0x8000, 0x4000, 0xC000, 0x1000) else v
+
+
+def _xy_test(mode, ctl, points):
+    regs = {"xy": ("xyctl", "xybase", "rx", "ry"), "uv": ("uvctl", "uvbase", "ru", "rv")}[mode]
+
+    def body(asm):
+        top = asm.label("fill")
+        for line in (f"mv_s #${XY_TABLE:08X},r15", "mv_s #0,r13", "mv_s #256,r14", f"{top}:",
+                     "copy r13,r16", "lsl #17,r16", "copy r13,r17", "lsl #1,r17", "add #1,r17",
+                     "or r17,r16", "st_s r16,(r15)", "add #4,r15", "add #1,r13", "sub #1,r14",
+                     f"bra ne,{top},nop",
+                     f"mv_s #${ctl:08X},r16", f"st_s r16,{regs[0]}",
+                     f"mv_s #${XY_TABLE:08X},r16", f"st_s r16,{regs[1]}", "nop",
+                     f"ld_s {regs[0]},r23", "nop", "nop"):
+            asm(line)
+        asm.store("r23", 0)
+        for k, (x, y) in enumerate(points):
+            for line in (f"mv_s #${_xy_point(x):08X},r16", f"st_s r16,{regs[2]}",
+                         f"mv_s #${_xy_point(y):08X},r17", f"st_s r17,{regs[3]}", "nop",
+                         f"ld_p ({mode}),v1", "nop", "nop"):
+                asm(line)
+            for e in range(3):
+                asm.store(f"r{4 + e}", 4 + 3 * k + e)
+    return body
+
+
 def generate_t8():
     blocks, tests = [], []
     for i, (name, packet, result, cc) in enumerate(T8_OPS):
@@ -962,6 +1052,14 @@ def generate_t8():
                       "entry": entry, "kind": "functional", "risk": 8,
                       "values": pixel_value_names(z, store),
                       "params": {"linpixctl": linpixctl}})
+    for i, (name, mode, ctl, points) in enumerate(XY_CONFIGS):
+        entry = f"_t8xy_{name}"
+        blocks.append(test_block(entry, _xy_test(mode, ctl, points)))
+        tests.append({"id": 300 + i, "name": f"t8xy_{name}", "group": 8, "mpe": 1,
+                      "entry": entry, "kind": "functional", "risk": 8,
+                      "values": xy_value_names(points),
+                      "params": {"ctl": ctl, "mode": mode,
+                                 "points": [[_xy_point(x), _xy_point(y)] for x, y in points]}})
     return header("T8: results and flags") + "".join(blocks), tests
 
 
@@ -1141,7 +1239,7 @@ def main(argv=None):
                         ("t5_dma", 5)):
         forms = load_forms(Path(args.forms_dir) / f"{name}.toml")
         if group == 4:
-            forms += _store_alloc_forms() + _ways_forms()
+            forms += _store_alloc_forms() + _ways_forms() + _replace_forms()
         asm, tests = generate_forms(forms, group)
         if group == 4:
             extra_asm, extra_tests = generate_t4_extra()

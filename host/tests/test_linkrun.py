@@ -32,6 +32,26 @@ class LinkRunTest(unittest.TestCase):
         self.assertEqual([f.type for f in frames], [RESULT, RUN_END])
         self.assertEqual(frames[0].payload, [0x01000002, 0, 1500, 7])
 
+    def test_repair_rereads_a_damaged_frame(self):
+        good = encode_frame(0, RESULT, [0x01000002, 0, 1500, 7]) + encode_frame(1, RUN_END, [1, 0])
+        damaged = list(good)
+        damaged[5] ^= 0x05000000
+        reads = []
+
+        def read_words(at, count):
+            reads.append((at, count))
+            return good[at:at + count]
+
+        self.assertEqual(linkrun.repair(damaged, read_words), len(good))
+        self.assertEqual(damaged, good)
+        self.assertEqual(reads, [(0, len(good))])
+
+    def test_repair_gives_up(self):
+        bad = encode_frame(0, RESULT, [1, 0, 0])
+        bad[4] ^= 1
+        with self.assertRaises(linkrun.LinkRunError):
+            linkrun.repair(list(bad), lambda at, count: bad[at:at + count])
+
 
 if __name__ == "__main__":
     unittest.main()
