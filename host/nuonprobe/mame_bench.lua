@@ -65,11 +65,26 @@ local function run(t)
 		emu.wait(0.001)
 		waited = waited + 1
 		if s:read_u32(DONE_ADDR) == DONE_MAGIC then
+			s:write_u32(MPECTL, MPE_GO_CLR)
+			if t.kind == "dump" then
+				-- the test leaves the byte count at RESULTS and the bytes in
+				-- the dump buffer; the bench works out the CRC
+				local bytes = s:read_u32(DTRAM) & ~3
+				if bytes > data.params[2] then
+					bytes = 0
+				end
+				local bus = manager.machine.devices[":nuon"].spaces["main_bus"]
+				local hex = {}
+				for a = 0, bytes - 4, 4 do
+					hex[#hex + 1] = string.format("%08x", bus:read_u32(data.params[1] + a))
+				end
+				out:write("dump " .. t.name .. " " .. table.concat(hex) .. "\n")
+				return string.format("ok %x", bytes)
+			end
 			local vals = {}
 			for i = 0, t.nvalues - 1 do
 				vals[#vals + 1] = string.format("%x", s:read_u32(DTRAM + i * 4))
 			end
-			s:write_u32(MPECTL, MPE_GO_CLR)
 			return "ok " .. table.concat(vals, " ")
 		end
 		local halted = (s:read_u32(MPECTL) & MPE_GO) == 0

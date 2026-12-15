@@ -1,5 +1,6 @@
 # Copyright (c) 2026 Jim Edwards. BSD-3-Clause, see LICENSE.
 import json
+import zlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -72,9 +73,14 @@ class OutputTest(unittest.TestCase):
         self.assertEqual(got["load_mv_d0_mpe1"], {"status": "fault", "values": [0x10, 0x20300014]})
         self.assertEqual(got["t8_sub"], {"status": "timeout", "values": []})
 
+    def test_parse_output_with_a_dump(self):
+        # the probe's CRC: CRC-32 of the words as big-endian bytes
+        got = mamebench.parse_output(["dump d 0102030405060708", "bench d ok 8"])
+        self.assertEqual(got["d"], {"status": "ok", "values": [8, zlib.crc32(bytes(range(1, 9)))]})
+
     def test_write_lua_data(self):
         tests = [{"name": "x", "mpe": 1, "entry": 0x80000000, "code": b"\x01\x02\xab",
-                  "nvalues": 2, "timeout_ms": 5}]
+                  "nvalues": 2, "timeout_ms": 5, "kind": "functional"}]
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "data.lua"
             mamebench.write_lua_data(tests, path, [0x40550000, 0x200000, 0x40400000, 0])
@@ -84,6 +90,7 @@ class OutputTest(unittest.TestCase):
         self.assertIn('code = "0102ab"', text)
         self.assertIn("nvalues = 2", text)
         self.assertIn("timeout_ms = 5", text)
+        self.assertIn('kind = "functional"', text)
 
 
 class CompareTest(unittest.TestCase):
@@ -94,6 +101,10 @@ class CompareTest(unittest.TestCase):
         hw = {"tests": {"window_dtram_1000_mpe0": {"status": "ok", "values": {"own": 0x40550000, "far": 1}}}}
         self.assertEqual(mamebench.dump_params(hw)[0], 0x40550000)
         self.assertEqual(mamebench.dump_params({"tests": {}})[0], 0x40200000)
+
+    def test_dump_params_take_the_pixel_buffer(self):
+        hw = {"tests": {"pixmap_t4_16x16": {"status": "ok", "values": {"base": 0x40750000, "p0": 1}}}}
+        self.assertEqual(mamebench.dump_params(hw)[2], 0x40750000)
 
     def test_compare_reads_values_by_name(self):
         # results.json is saved with sorted keys: alpha before zeta

@@ -13,6 +13,7 @@ import os
 import re
 import struct
 import subprocess
+import zlib
 from pathlib import Path
 
 from . import results
@@ -108,7 +109,7 @@ def bench_tests(elf, suite, only=None, timeout_ms=DEFAULT_TIMEOUT_MS):
         start, end = syms.get(t["entry"]), syms.get(t["entry"] + "_end")
         if start is None or end is None:
             continue
-        tests.append({"name": t["name"], "mpe": t["mpe"], "entry": start,
+        tests.append({"name": t["name"], "mpe": t["mpe"], "entry": start, "kind": t["kind"],
                       "code": elf_bytes(elf, start, end), "nvalues": len(t["values"]),
                       "timeout_ms": min(timeout_ms, t["timeout_us"] // 1000 + 1)})
     return tests
@@ -119,9 +120,14 @@ def dump_params(hw_results):
     the buffer's size and its pixel buffer. The window tests read the first
     back, so it is taken from the hardware run when it is there."""
     params = [0x40200000, 0x200000, 0x40400000, 0]
-    for name, t in sorted(hw_results.get("tests", {}).items()):
+    tests = sorted(hw_results.get("tests", {}).items())
+    for name, t in tests:
         if name.startswith("window_dtram_") and t["status"] == "ok" and "own" in t["values"]:
             params[0] = t["values"]["own"]
+            break
+    for name, t in tests:
+        if name.startswith(("pixmap", "pixdma")) and t["status"] == "ok" and t["values"].get("base"):
+            params[2] = t["values"]["base"]
             break
     return params
 
@@ -130,7 +136,8 @@ def write_lua_data(tests, path, params):
     lines = ["return {", "params = { " + ", ".join(f"0x{v:X}" for v in params) + " },", "tests = {"]
     for t in tests:
         lines.append(f'  {{ name = "{t["name"]}", mpe = {t["mpe"]}, code = "{t["code"].hex()}", '
-                     f'nvalues = {t["nvalues"]}, timeout_ms = {t["timeout_ms"]} }},')
+                     f'nvalues = {t["nvalues"]}, timeout_ms = {t["timeout_ms"]}, '
+                     f'kind = "{t.get("kind", "functional")}" }},')
     lines += ["}", "}"]
     Path(path).write_text("\n".join(lines) + "\n")
 
@@ -152,13 +159,21 @@ def run_mame(mame, rompath, data_lua, out_txt, seconds=600, log=False):
 
 
 def parse_output(lines):
-    """Lines 'bench <name> <status> <hex values...>'; anything else is ignored."""
-    got = {}
+    """Lines 'bench <name> <status> <hex values...>', and before a dump
+    test's line 'dump <name> <hex bytes>': what it copied to the dump
+    buffer, which becomes its second value, the probe's CRC. Anything else
+    is ignored."""
+    got, dumps = {}, {}
     for line in lines:
         fields = line.split()
+        if len(fields) >= 2 and fields[0] == "dump":
+            dumps[fields[1]] = bytes.fromhex(fields[2]) if len(fields) > 2 else b""
         if len(fields) < 3 or fields[0] != "bench":
             continue
-        got[fields[1]] = {"status": fields[2], "values": [int(v, 16) for v in fields[3:]]}
+        values = [int(v, 16) for v in fields[3:]]
+        if fields[1] in dumps and values:
+            values = [values[0], zlib.crc32(dumps.pop(fields[1]))]
+        got[fields[1]] = {"status": fields[2], "values": values}
     return got
 
 
