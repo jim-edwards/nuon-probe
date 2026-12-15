@@ -93,3 +93,41 @@ memory, which fault with the same `excepsrc` and `pcexec`.
 
 Next, the second phase: cycle timing, the caches, DMA, the Communication
 Bus and interrupts, and the pixel and bilinear operations.
+
+## Second full run: pixels, bilinear addressing and the clock
+
+Against `nuon-dev` at `2e3fe032ca`: pixel loads and stores, bilinear
+addressing, and the Communication Bus with the video counters on it, so
+the timed tests have a clock. 838 tests compared in 2.6 seconds.
+
+| Status | Tests |
+| --- | --- |
+| ok | 694 |
+| diff | 136 |
+| status (timed out in MAME) | 4 |
+| timing (no figures) | 4 |
+
+| Group | ok | Left over, and why |
+| --- | --- | --- |
+| T0 identity | 1 of 5 | `mpectl` bits the BIOS sets, `intsrc`, the video unit's configuration registers |
+| T1 time base | – | the Communication Bus round trip (29 ticks on the player) and the timers, which MAME does not count |
+| T2 instructions | 216 of 216 | |
+| T3 hazards | 306 of 306 | |
+| T4 memory | 82 of 139 | the data and instruction caches: loads from SDRAM, the cache tags and traces |
+| T5 DMA | 0 of 21 | Main Bus and Other Bus DMA |
+| T7 interrupts | 0 of 3 | interrupts |
+| T8 functional | 81 of 81 | |
+| T9 dumps | 8 of 64 | DMA, including pixel DMA |
+
+Every instruction's result and flags, and every instruction timing the
+probe measures (one tick per packet, two more when a taken branch has the
+`nop` form, results of loads and multiplies a tick late), match the player.
+
+Two things the player does that the manual does not say:
+
+- Without chrominance normalisation, `st_p` saturates chroma to 0..255 as
+  it does luma, not to -128..127.
+- Bilinear addressing divides the width by the mipmap's power of two as
+  well as the index registers.
+
+Next: the caches, DMA and interrupts.
