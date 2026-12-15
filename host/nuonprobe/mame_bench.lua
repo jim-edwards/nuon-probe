@@ -21,6 +21,10 @@ local MPECTL = 0x20500000
 local EXCEPSRC = 0x20500010
 local EXCEPCLR = 0x20500020
 local PCEXEC = 0x20500070
+local INTCLR = 0x205000E0
+local INTCTL = 0x205000F0
+local INTEN1 = 0x20500100
+local COMMRECV3 = 0x2050081C
 local DCACHECTL = 0x20500FF8
 local ICACHECTL = 0x20500FFC
 local MPE_GO = 0x2
@@ -45,8 +49,15 @@ local function stop_all()
 	space(0):write_u32(ICACHECTL, 0x32)
 end
 
-local function start(t)
-	local s = space(t.mpe)
+local function load(m, code)
+	local s = space(m)
+	-- leave the MPE clean, as the probe's runner does (quiet() in mpe.c):
+	-- interrupts off, nothing pending, the receive buffer empty
+	s:write_u32(INTEN1, 0)
+	s:write_u32(INTCLR, 0xFFFFFFFF)
+	s:write_u32(INTCTL, 0x88)
+	s:write_u32(INTCTL, 0x11)
+	s:read_u32(COMMRECV3)
 	s:write_u32(EXCEPCLR, 0xFFFFFFFF)
 	for a = 0, 0xFFC, 4 do
 		s:write_u32(DTRAM + a, 0)
@@ -54,10 +65,22 @@ local function start(t)
 	for i, v in ipairs(data.params) do
 		s:write_u32(DUMP_PARAMS + (i - 1) * 4, v)
 	end
-	local code = t.code .. string.rep("0", (8 - #t.code % 8) % 8)
+	code = code .. string.rep("0", (8 - #code % 8) % 8)
 	for i = 1, #code, 8 do
 		s:write_u32(IRAM + (i - 1) // 2, tonumber(code:sub(i, i + 7), 16))
 	end
+end
+
+local function start(t)
+	local s = space(t.mpe)
+	-- a partner MPE starts first and gets 2 ms to settle, as on the player
+	if t.partner then
+		load(t.partner.mpe, t.partner.code)
+		space(t.partner.mpe):write_u32(PCEXEC, IRAM)
+		space(t.partner.mpe):write_u32(MPECTL, MPE_GO)
+		emu.wait(0.002)
+	end
+	load(t.mpe, t.code)
 	-- the state the player was in when the test began, where it recorded it
 	for _, w in ipairs(t.pre or {}) do
 		s:write_u32(w[1], w[2])
@@ -75,6 +98,9 @@ local function run(t)
 		waited = waited + 1
 		if s:read_u32(DONE_ADDR) == DONE_MAGIC then
 			s:write_u32(MPECTL, MPE_GO_CLR)
+			if t.partner then
+				space(t.partner.mpe):write_u32(MPECTL, MPE_GO_CLR)
+			end
 			if t.kind == "dump" then
 				-- the test leaves the byte count at RESULTS and the bytes in
 				-- the dump buffer; the bench works out the CRC
@@ -99,6 +125,9 @@ local function run(t)
 		local halted = (s:read_u32(MPECTL) & MPE_GO) == 0
 		if halted or waited >= t.timeout_ms then
 			s:write_u32(MPECTL, MPE_GO_CLR)
+			if t.partner then
+				space(t.partner.mpe):write_u32(MPECTL, MPE_GO_CLR)
+			end
 			local excepsrc = s:read_u32(EXCEPSRC)
 			if excepsrc ~= 0 then
 				return string.format("fault %x %x", excepsrc, s:read_u32(PCEXEC))

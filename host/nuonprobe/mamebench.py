@@ -22,15 +22,16 @@ LUA_SCRIPT = Path(__file__).with_name("mame_bench.lua")
 DEFAULT_TIMEOUT_MS = 100
 
 # Values that hold what the test before left behind on the MPE (its flags,
-# a vector element ld_p does not write, what instruction RAM held,
+# a vector element ld_p does not write, what instruction RAM held, the data
+# cache's way pointer where a test does not record where it started,
 # the cache), which depends on the order tests ran in, not on the core.
-CARRIED = re.compile(r"^(cc_at_start|start_.*|ld_p\d+_3|iram_before)$")
+CARRIED = re.compile(r"^(cc_at_start|start_.*|ld_p\d+_3|iram_before|dcachectl)$")
 # Timing values: video timing generator and timer stamps around a timed
 # body, compared once the core counts cycles.
 TIMING = re.compile(r"^(body|over)_|(^|_)(vcnt2?|hcnt|timerpre|timer[0-2])$")
 # What timing tests are compared by instead: the figures results.py derives
 # from the stamps, which take out the stamps' own cost and the start time.
-TIMING_FIGURES = ("cycles_per_group", "cycles_per_packet")
+TIMING_FIGURES = ("cycles_per_group", "cycles_per_packet", "read_cost_vdg_ticks", "loop_vdg_ticks")
 TIMING_TOLERANCE = 0.02
 
 
@@ -40,9 +41,10 @@ def _timing_diff(spec, hw, values):
     no figures (no clock to read)."""
     mine = results._derive(spec, dict(zip(spec["values"], values)))
     theirs = hw.get("derived", {})
-    if mine.get("cycles_per_group") is None or theirs.get("cycles_per_group") is None:
+    figures = [f for f in TIMING_FIGURES if theirs.get(f) is not None]
+    if not figures or any(mine.get(f) is None for f in figures):
         return False
-    for f in TIMING_FIGURES:
+    for f in figures:
         a, b = theirs.get(f), mine.get(f)
         if a is None or b is None or abs(a - b) > TIMING_TOLERANCE * max(abs(a), 1e-9):
             return f"{f}: hw {a} mame {b}"
@@ -94,24 +96,31 @@ def elf_bytes(path, start, end):
 
 
 def bench_tests(elf, suite, only=None, timeout_ms=DEFAULT_TIMEOUT_MS):
-    """The suite's tests that run alone on MPE 0, 1 or 2, with their code.
-
-    Tests with a partner MPE, and the probe's own tests on MPE 3, are left out.
+    """The suite's tests that run on MPE 0, 1 or 2, with their code, and
+    the code their partner MPE runs meanwhile, if they have one. The probe's
+    own tests on MPE 3 are left out.
     """
     syms = elf_symbols(elf)
     pattern = re.compile(only) if only else None
     tests = []
     for t in suite["tests"]:
-        if t["mpe"] not in (0, 1, 2) or t.get("partner_entry"):
+        if t["mpe"] not in (0, 1, 2):
             continue
         if pattern and not pattern.search(t["name"]):
             continue
         start, end = syms.get(t["entry"]), syms.get(t["entry"] + "_end")
         if start is None or end is None:
             continue
-        tests.append({"name": t["name"], "mpe": t["mpe"], "entry": start, "kind": t["kind"],
-                      "code": elf_bytes(elf, start, end), "nvalues": len(t["values"]),
-                      "timeout_ms": min(timeout_ms, t["timeout_us"] // 1000 + 1)})
+        test = {"name": t["name"], "mpe": t["mpe"], "entry": start, "kind": t["kind"],
+                "code": elf_bytes(elf, start, end), "nvalues": len(t["values"]),
+                "timeout_ms": min(timeout_ms, t["timeout_us"] // 1000 + 1)}
+        if t.get("partner_entry"):
+            p_start = syms.get(t["partner_entry"])
+            p_end = syms.get(t["partner_entry"] + "_end")
+            if p_start is None or p_end is None:
+                continue
+            test["partner"] = {"mpe": t["partner_mpe"], "code": elf_bytes(elf, p_start, p_end)}
+        tests.append(test)
     return tests
 
 
@@ -157,7 +166,10 @@ def write_lua_data(tests, path, params):
                      f'nvalues = {t["nvalues"]}, timeout_ms = {t["timeout_ms"]}, '
                      f'kind = "{t.get("kind", "functional")}", '
                      "pre = { " + ", ".join(f"{{ 0x{a:08X}, 0x{v:X} }}" for a, v in t.get("pre", ()))
-                     + " } },")
+                     + " }"
+                     + (f', partner = {{ mpe = {t["partner"]["mpe"]}, code = "{t["partner"]["code"].hex()}" }}'
+                        if t.get("partner") else "")
+                     + " },")
     lines += ["}", "}"]
     Path(path).write_text("\n".join(lines) + "\n")
 

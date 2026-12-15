@@ -30,6 +30,13 @@ class ElfTest(unittest.TestCase):
         self.assertEqual(t["nvalues"], len(spec["values"]))
         self.assertEqual(t["mpe"], spec["mpe"])
 
+    def test_bench_tests_carry_the_partner(self):
+        suite = json.loads(SUITE.read_text())
+        syms = mamebench.elf_symbols(ELF)
+        t = mamebench.bench_tests(ELF, suite, only="^roundtrip_12_mpe1$")[0]
+        self.assertEqual(t["partner"]["mpe"], 2)
+        self.assertEqual(len(t["partner"]["code"]), syms["_t6_echo_end"] - syms["_t6_echo"])
+
     def test_bench_tests_leave_out_the_probes_own_mpe(self):
         suite = json.loads(SUITE.read_text())
         tests = mamebench.bench_tests(ELF, suite)
@@ -81,7 +88,7 @@ class OutputTest(unittest.TestCase):
     def test_write_lua_data(self):
         tests = [{"name": "x", "mpe": 1, "entry": 0x80000000, "code": b"\x01\x02\xab",
                   "nvalues": 2, "timeout_ms": 5, "kind": "functional",
-                  "pre": [(0x20500FF8, 0x211)]}]
+                  "pre": [(0x20500FF8, 0x211)], "partner": {"mpe": 2, "code": b"\x81\x00"}}]
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "data.lua"
             mamebench.write_lua_data(tests, path, [0x40550000, 0x200000, 0x40400000, 0])
@@ -93,6 +100,7 @@ class OutputTest(unittest.TestCase):
         self.assertIn("timeout_ms = 5", text)
         self.assertIn('kind = "functional"', text)
         self.assertIn("pre = { { 0x20500FF8, 0x211 } }", text)
+        self.assertIn('partner = { mpe = 2, code = "8100" }', text)
 
 
 class CompareTest(unittest.TestCase):
@@ -131,10 +139,11 @@ class CompareTest(unittest.TestCase):
     def test_compare_skips_state_left_by_the_previous_test(self):
         # ld_p leaves a vector's fourth element as the test before left it
         suite = {"tests": [{"name": "t", "values": ["r", "cc_at_start", "start_s0w0", "ld_p3_3",
-                                                    "iram_before"]}]}
+                                                    "iram_before", "dcachectl"]}]}
         hw = {"tests": {"t": {"status": "ok", "values": {"r": 5, "cc_at_start": 1, "start_s0w0": 7,
-                                                         "ld_p3_3": 9, "iram_before": 3}}}}
-        got = mamebench.compare({"t": {"status": "ok", "values": [5, 0, 0, 0, 0]}}, hw, suite)["t"]
+                                                         "ld_p3_3": 9, "iram_before": 3,
+                                                         "dcachectl": 0x2211}}}}
+        got = mamebench.compare({"t": {"status": "ok", "values": [5, 0, 0, 0, 0, 0x1211]}}, hw, suite)["t"]
         self.assertEqual((got["status"], got["matched"], got["total"]), ("ok", 1, 1))
 
     def test_compare_leaves_timing_values_out(self):
@@ -181,6 +190,25 @@ class CompareTest(unittest.TestCase):
                                "derived": {"cycles_per_group": 1.0, "cycles_per_packet": 1.0}}}}
         bench = {"tm": {"status": "ok", "values": [0xFFFFFFFF] * 16}}
         self.assertEqual(mamebench.compare(bench, hw, suite)["tm"]["status"], "timing")
+
+    def test_compare_the_time_base_by_its_figures(self):
+        names = [f"{s}_{f}" for s in "abcd" for f in ("vcnt", "hcnt", "vcnt2", "timerpre",
+                                                       "timer0", "timer1", "timer2")]
+        spec = {"name": "tb", "kind": "timing", "entry": "_t_timebase", "values": names}
+
+        def stamps(read, loop):
+            v = {n: 0 for n in names}
+            v.update({"a_hcnt": 0, "b_hcnt": read, "c_hcnt": 0, "d_vcnt": loop // 3432,
+                      "d_vcnt2": loop // 3432, "d_hcnt": loop % 3432})
+            return [v[n] for n in names]
+        hw = {"tests": {"tb": {"status": "ok", "values": dict(zip(names, stamps(329, 40329))),
+                               "derived": {"read_cost_vdg_ticks": 329, "loop_vdg_ticks": 40329,
+                                           "loop_timer1_ticks": 0, "vdg_ticks_per_timer1_us": None}}}}
+        suite = {"tests": [spec]}
+        got = mamebench.compare({"tb": {"status": "ok", "values": stamps(330, 40330)}}, hw, suite)
+        self.assertEqual(got["tb"]["status"], "ok")
+        got = mamebench.compare({"tb": {"status": "ok", "values": stamps(273, 40272)}}, hw, suite)
+        self.assertEqual(got["tb"]["first_diff"], "read_cost_vdg_ticks: hw 329 mame 273")
 
     def test_compare_faults_by_excepsrc_and_pc(self):
         hw = {"tests": {"f": {"status": "fault",
