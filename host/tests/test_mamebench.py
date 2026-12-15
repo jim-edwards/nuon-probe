@@ -80,7 +80,8 @@ class OutputTest(unittest.TestCase):
 
     def test_write_lua_data(self):
         tests = [{"name": "x", "mpe": 1, "entry": 0x80000000, "code": b"\x01\x02\xab",
-                  "nvalues": 2, "timeout_ms": 5, "kind": "functional"}]
+                  "nvalues": 2, "timeout_ms": 5, "kind": "functional",
+                  "pre": [(0x20500FF8, 0x211)]}]
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "data.lua"
             mamebench.write_lua_data(tests, path, [0x40550000, 0x200000, 0x40400000, 0])
@@ -91,6 +92,7 @@ class OutputTest(unittest.TestCase):
         self.assertIn("nvalues = 2", text)
         self.assertIn("timeout_ms = 5", text)
         self.assertIn('kind = "functional"', text)
+        self.assertIn("pre = { { 0x20500FF8, 0x211 } }", text)
 
 
 class CompareTest(unittest.TestCase):
@@ -105,6 +107,13 @@ class CompareTest(unittest.TestCase):
     def test_dump_params_take_the_pixel_buffer(self):
         hw = {"tests": {"pixmap_t4_16x16": {"status": "ok", "values": {"base": 0x40750000, "p0": 1}}}}
         self.assertEqual(mamebench.dump_params(hw)[2], 0x40750000)
+
+    def test_start_state_from_the_hardware_run(self):
+        # a cache test starts from the tags and pointer the player had
+        hw = {"tests": {"t": {"status": "ok", "values": {"start_s1w2": 0x40001001,
+                                                         "start_dcachectl": 0x2211, "x": 5}}}}
+        self.assertEqual(mamebench.start_state(hw["tests"]["t"]),
+                         [(0x20400204, 0x40001001), (0x20500FF8, 0x2211)])
 
     def test_compare_reads_values_by_name(self):
         # results.json is saved with sorted keys: alpha before zeta

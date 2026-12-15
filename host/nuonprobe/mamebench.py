@@ -132,12 +132,32 @@ def dump_params(hw_results):
     return params
 
 
+START_TAG = re.compile(r"^start_s(\d+)w(\d+)$")
+
+
+def start_state(hw_test):
+    """Writes that put MPE 0's data cache where the player's was when a
+    test began: the tags (set s, way w at 20400000 + w * 100 + s * 4) and
+    dcachectl, from the start_* values such a test records."""
+    writes = []
+    values = hw_test.get("values", {}) if hw_test else {}
+    for name, v in sorted(values.items()):
+        m = START_TAG.match(name)
+        if m:
+            writes.append((0x20400000 + int(m.group(2)) * 0x100 + int(m.group(1)) * 4, v))
+    if "start_dcachectl" in values:
+        writes.append((0x20500FF8, values["start_dcachectl"]))
+    return writes
+
+
 def write_lua_data(tests, path, params):
     lines = ["return {", "params = { " + ", ".join(f"0x{v:X}" for v in params) + " },", "tests = {"]
     for t in tests:
         lines.append(f'  {{ name = "{t["name"]}", mpe = {t["mpe"]}, code = "{t["code"].hex()}", '
                      f'nvalues = {t["nvalues"]}, timeout_ms = {t["timeout_ms"]}, '
-                     f'kind = "{t.get("kind", "functional")}" }},')
+                     f'kind = "{t.get("kind", "functional")}", '
+                     "pre = { " + ", ".join(f"{{ 0x{a:08X}, 0x{v:X} }}" for a, v in t.get("pre", ()))
+                     + " } },")
     lines += ["}", "}"]
     Path(path).write_text("\n".join(lines) + "\n")
 
@@ -254,6 +274,8 @@ def run(mame, rompath, elf, suite_path, hw_path, out_dir, only=None,
     suite = json.loads(Path(suite_path).read_text())
     tests = bench_tests(elf, suite, only, timeout_ms)
     hw = json.loads(Path(hw_path).read_text())
+    for t in tests:
+        t["pre"] = start_state(hw["tests"].get(t["name"]))
     data = out_dir / "bench_data.lua"
     write_lua_data(tests, data, dump_params(hw))
     lines = run_mame(mame, rompath, data.resolve(), (out_dir / "bench.txt").resolve(), seconds, log)

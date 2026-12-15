@@ -58,6 +58,10 @@ local function start(t)
 	for i = 1, #code, 8 do
 		s:write_u32(IRAM + (i - 1) // 2, tonumber(code:sub(i, i + 7), 16))
 	end
+	-- the state the player was in when the test began, where it recorded it
+	for _, w in ipairs(t.pre or {}) do
+		s:write_u32(w[1], w[2])
+	end
 	s:write_u32(PCEXEC, IRAM)
 	s:write_u32(MPECTL, MPE_GO)
 end
