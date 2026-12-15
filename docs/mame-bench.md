@@ -212,3 +212,26 @@ What is left needs more than the bench has: DMA timing and SDRAM timing
 past a fixed miss cost want new measurements; the control register dumps
 and the second half of `irom_dma` hold state a bench run cannot have; T1
 wants the Communication Bus round trip and running timers.
+
+## Sixth full run: two MPEs and the bus's timing
+
+Against `nuon-dev` at `ca9bea1240`. The bench now runs the tests that
+need a partner MPE (it starts the partner 2 ms early, as the probe does),
+leaves each MPE quiet between tests as the probe's runner does, and
+compares the time base test by its figures. MAME runs the MPEs in step, a
+tick at a time. 850 tests compared in 4.5 seconds.
+
+| Status | Tests |
+| --- | --- |
+| ok | 791 |
+| diff | 58 |
+| timing (no figures) | 1 |
+
+New since the fifth run: T1 3 of 3 (a read from the video unit or the
+timers is answered 18 ticks after the request), T6 8 of 8 (a packet takes
+5 ticks to cross the bus; a refused one fails after 3; round trips of 29
+ticks, 35 by interrupt).
+
+The data cache's way pointer read at the end of `store_policy` depends on
+where earlier tests left it, which that test does not record, so it is
+counted as carried.
