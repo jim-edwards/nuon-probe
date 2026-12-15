@@ -426,12 +426,88 @@ def _store_alloc_forms():
     return forms
 
 
+def _ways_forms():
+    """Loads from n lines one way-size (2 KB) apart, round and round: they
+    all fall in one set of MPE 0's three-way data cache."""
+    return [Form(f"ways_{n}", ["ld_s ({m}),{b}", "add #$800,{m}"], repeat=n, loops=256,
+                 mpes=(0,), base=0x40400000, per_loop=("mv_s r18,{m}",))
+            for n in (1, 2, 3, 4, 5, 6, 8)]
+
+
+# MPE 0's instruction cache is 8 KB, direct-mapped. If it keeps its lines in
+# instruction RAM, as the data cache does in data RAM, a line at address A
+# goes to $20300000 + (A & $1FFF). The code it runs from SDRAM is placed so
+# it lands in the top 2 KB, above the test itself.
+ICACHE_BLOCK_NOPS = 512
+ICACHE_SLOT = 0x1800
+ICACHE_TOP = 0x20300000 + ICACHE_SLOT
+
+
+def icache_value_names():
+    return ([f"s{i}_{f}" for i in range(8) for f in TIMING_FIELDS]
+            + ["iram_before", "iram_after", "code_at"])
+
+
+def _icache_test(entry):
+    """Copy a block of nops ending in rts to two places 8 KB apart in the
+    runner's buffer, then time a call into the first, into the second
+    (whose lines the first has just replaced), into the second again, and
+    nothing. The word at the top of instruction RAM before and after says
+    whether the cache lives there."""
+    blk = f"{entry}_blk"
+
+    def body(asm):
+        skip = asm.label("small")
+        for line in (f"mv_s #${DUMP_PARAMS + 4:08X},r1", "ld_s (r1),r14", "nop",
+                     "cmp #$40000,r14", f"bra lt,{skip},nop",
+                     f"mv_s #${DUMP_PARAMS:08X},r1", "ld_s (r1),r18", "nop",
+                     "add #$22000,r18", "mv_s #$FFFFE000,r2", "and r2,r18",
+                     f"add #${ICACHE_SLOT:X},r18", "mv_s r18,r19", "add #$2000,r19"):
+            asm(line)
+        asm.store("r18", 34)
+        nbytes = 2 * ICACHE_BLOCK_NOPS + 256
+        for dst in ("r18", "r19"):
+            copy = asm.label("copy")
+            for line in (f"mv_s #${POLICY_WRITE_CMD:08X},r16", f"mv_s #${64 << 16:08X},r13",
+                         "st_s r13,(r16)", f"mv_s {dst},r20",
+                         f"mv_s #$20300000+({blk}-{entry}),r21",
+                         f"mv_s #{nbytes // 256},r22",
+                         f"{copy}:",
+                         f"mv_s #${POLICY_WRITE_CMD + 4:08X},r16", "st_s r20,(r16)",
+                         f"mv_s #${POLICY_WRITE_CMD + 8:08X},r16", "st_s r21,(r16)"):
+                asm(line)
+            _dma_wait(asm, "mdmactl")
+            asm(f"mv_s #${POLICY_WRITE_CMD:08X},r17")
+            asm("st_s r17,mdmacptr")
+            act = asm.label("act")
+            for line in (f"{act}:", "ld_s mdmactl,r13", "nop", "and #$F,r13", f"bra ne,{act},nop",
+                         "add #256,r20", "add #256,r21", "sub #1,r22", f"bra ne,{copy},nop"):
+                asm(line)
+        for line in (f"mv_s #${ICACHE_TOP:08X},r15", "ld_s (r15),r24", "nop"):
+            asm(line)
+        for i, target in enumerate(("r18", "r19", "r19", None)):
+            asm.short_stamp(8 * i)
+            if target:
+                asm(f"jsr ({target}),nop")
+            asm.short_stamp(8 * i + 4)
+        for line in (f"mv_s #${ICACHE_TOP:08X},r15", "ld_s (r15),r25", "nop"):
+            asm(line)
+        asm.store("r24", 32)
+        asm.store("r25", 33)
+        asm(f"{skip}:")
+    tail = [f"{blk}:"] + ["nop"] * ICACHE_BLOCK_NOPS + ["rts nop"] + ["nop"] * 8
+    return test_block(entry, body, tail)
+
+
 def generate_t4_extra():
     """The store tests, as assembly and test definitions."""
-    asm = _policy_test() + _evict_test()
+    asm = _policy_test() + _evict_test() + _icache_test("_t4_icache")
     tests = [{"id": 0x400, "name": "store_policy_mpe0", "group": 4, "mpe": 0,
               "entry": "_t4_store_policy", "kind": "functional", "risk": 4,
               "values": POLICY_VALUES},
+             {"id": 0x410, "name": "icache_mpe0", "group": 4, "mpe": 0,
+              "entry": "_t4_icache", "kind": "functional", "risk": 4,
+              "values": icache_value_names()},
              # after every other T4 test
              {"id": 0x7FF0, "name": "evict_mpe0", "group": 4, "mpe": 0,
               "entry": "_t4_evict", "kind": "functional", "risk": 4, "values": []}]
@@ -678,7 +754,17 @@ T8_OPS = [("add", "add r20,r21", "r21", 0), ("sub", "sub r20,r21", "r21", 0),
           ("mul16_cc", "mul r20,r21,>>#16,r21", "r21", CC_LOW5),
           ("addm_cc", "addm r20,r21,r22", "r22", CC_LOW5),
           ("butt_cc", "butt r20,r21,r22", "r22", CC_LOW5),
-          ("msb_cc", "msb r20,r21", "r21", CC_LOW5)]
+          ("msb_cc", "msb r20,r21", "r21", CC_LOW5),
+          # disc 1.5
+          ("sat16", "sat #16,r21", "r21", 0), ("bits", "bits #7,>>#5,r21", "r21", 0),
+          ("ftst", "ftst r20,r21", "r21", 0), ("not", "not r21", "r21", 0),
+          ("asr7", "asr #7,r21", "r21", 0), ("lsr7", "lsr #7,r21", "r21", 0),
+          ("asl7", "asl #7,r21", "r21", 0), ("rot7", "rot #7,r21", "r21", 0),
+          ("btst7", "btst #7,r21", "r21", 0), ("add3", "add r20,r21,r22", "r22", 0),
+          ("sub3", "sub r20,r21,r22", "r22", 0),
+          ("mul8", "mul r20,r21,>>#8,r21", "r21", 0),
+          ("mul24", "mul r20,r21,>>#24,r21", "r21", 0),
+          ("mul30", "mul r20,r21,>>#30,r21", "r21", 0)]
 
 
 def _xorshift(x):
@@ -752,6 +838,109 @@ def _t8_test(op_index, packet, result, cc):
     return body
 
 
+# Disc 1.5: vector and pixel operations. a is v2 (r8-r11), b is v3
+# (r12-r15), both from xorshift32 seeded with T8V_SEED + the op's index; a
+# scalar result goes to r20. Each set's four result words are stored, then
+# the flags. There is no host reference yet: Nuance's run is the comparison.
+T8V_SETS = 32
+T8V_SEED = 0x5EC70000
+T8V_OPS = [("add_sv", "add_sv v2,v3", "v3"), ("sub_sv", "sub_sv v2,v3", "v3"),
+           ("add_p", "add_p v2,v3", "v3"), ("sub_p", "sub_p v2,v3", "v3"),
+           ("mul_sv16", "mul_sv v2,v3,>>#16,v3", "v3"),
+           ("mul_sv_r16", "mul_sv r8,v3,>>#16,v3", "v3"),
+           ("mul_p16", "mul_p v2,v3,>>#16,v3", "v3"),
+           ("mul_p_r16", "mul_p r8,v3,>>#16,v3", "v3"),
+           ("mul_p14", "mul_p v2,v3,>>#14,v3", "v3"),
+           ("dotp16", "dotp v2,v3,>>#16,r20", "r20"),
+           ("dotp30", "dotp v2,v3,>>#30,r20", "r20")]
+
+
+def t8v_value_names():
+    return (["cc_at_start", "pad1", "pad2", "pad3"]
+            + [f"r{i}_{k}" for i in range(T8V_SETS) for k in range(4)]
+            + [f"flags{i}" for i in range(T8V_SETS)])
+
+
+def _xorshift_into(asm, dsts, seed="r0", tmp="r2"):
+    for dst in dsts:
+        for line in (f"copy {seed},{tmp}", f"lsl #13,{tmp}", f"eor {tmp},{seed}",
+                     f"copy {seed},{tmp}", f"lsr #17,{tmp}", f"eor {tmp},{seed}",
+                     f"copy {seed},{tmp}", f"lsl #5,{tmp}", f"eor {tmp},{seed}",
+                     f"copy {seed},{dst}"):
+            asm(line)
+
+
+def _t8v_test(op_index, packet, result):
+    def body(asm):
+        asm("ld_s cc,r23")
+        asm("nop")
+        asm("nop")
+        asm.store("r23", 0)
+        for line in (f"mv_s #${T8V_SEED + op_index:08X},r0", "mv_s #RESULTS+16,r17",
+                     f"mv_s #RESULTS+{16 + 16 * T8V_SETS},r16", f"mv_s #{T8V_SETS},r22"):
+            asm(line)
+        top = asm.label("set")
+        asm(f"{top}:")
+        _xorshift_into(asm, [f"r{n}" for n in range(8, 16)])
+        for line in ("st_s #0,cc", "nop", "nop", packet, "nop", "nop", "nop",
+                     "ld_s cc,r23", "nop",
+                     "st_v v3,(r17)" if result == "v3" else f"st_s {result},(r17)",
+                     "add #16,r17", "st_s r23,(r16)", "add #4,r16", "sub #1,r22",
+                     f"bra ne,{top},nop"):
+            asm(line)
+    return body
+
+
+# (name, linpixctl, ld_pz too, st_p and st_pz too). Only the 32- and 64-bit
+# types can be stored (the manual); types 5 and 6 carry Z.
+PIXEL_TYPES = [("type2", 2 << 20, False, False), ("type2_chnorm", 1 << 28 | 2 << 20, False, False),
+               ("type4", 4 << 20, False, True), ("type5", 5 << 20, True, True),
+               ("type6", 6 << 20, True, True)]
+PIXEL_SETS = 16
+PIXEL_SEED = 0x91C5E100
+PIXEL_LOAD, PIXEL_STORE = SCRATCH, SCRATCH + 0x100
+
+
+def pixel_value_names(z, store):
+    kinds = ["ld_p"] + (["ld_pz"] if z else []) + (["st_p"] if store else []) \
+        + (["st_pz"] if store and z else [])
+    return (["linpixctl", "pad1", "pad2", "pad3"]
+            + [f"{k}{i}_{w}" for i in range(PIXEL_SETS) for k in kinds for w in range(4)])
+
+
+def _pixel_test(index, linpixctl, z, store):
+    """Each set: a random vector v2 and random memory words v3. Loads read
+    v3's words as a pixel; stores write v2 as one into cleared memory, which
+    is then read back as words."""
+    def body(asm):
+        for line in (f"mv_s #${linpixctl:08X},r23", "st_s r23,linpixctl", "nop",
+                     "ld_s linpixctl,r23", "nop", "nop"):
+            asm(line)
+        asm.store("r23", 0)
+        for line in (f"mv_s #${PIXEL_SEED + index:08X},r0", "mv_s #RESULTS+16,r17",
+                     f"mv_s #${PIXEL_LOAD:08X},r19", f"mv_s #${PIXEL_STORE:08X},r18",
+                     f"mv_s #{PIXEL_SETS},r22"):
+            asm(line)
+        top = asm.label("set")
+        asm(f"{top}:")
+        _xorshift_into(asm, [f"r{n}" for n in range(8, 16)])
+        asm("st_v v3,(r19)")
+        loads = [("ld_p", "ld_p (r19),v1")] + ([("ld_pz", "ld_pz (r19),v1")] if z else [])
+        for _, op in loads:
+            for line in (op, "nop", "nop", "st_v v1,(r17)", "add #16,r17"):
+                asm(line)
+        if store:
+            stores = [("st_p", "st_p v2,(r18)")] + ([("st_pz", "st_pz v2,(r18)")] if z else [])
+            for _, op in stores:
+                for line in ("mv_s #0,r4", "mv_s #0,r5", "mv_s #0,r6", "mv_s #0,r7",
+                             "st_v v1,(r18)", op, "nop", "ld_v (r18),v1", "nop", "nop",
+                             "st_v v1,(r17)", "add #16,r17"):
+                    asm(line)
+        asm("sub #1,r22")
+        asm(f"bra ne,{top},nop")
+    return body
+
+
 def generate_t8():
     blocks, tests = [], []
     for i, (name, packet, result, cc) in enumerate(T8_OPS):
@@ -760,6 +949,19 @@ def generate_t8():
         tests.append({"id": i, "name": f"t8_{name}", "group": 8, "mpe": 1, "entry": entry,
                       "kind": "functional", "risk": 8, "values": t8_value_names(),
                       "params": {"op_index": i, "cc": cc}})
+    for i, (name, packet, result) in enumerate(T8V_OPS):
+        entry = f"_t8v_{name}"
+        blocks.append(test_block(entry, _t8v_test(i, packet, result)))
+        tests.append({"id": 100 + i, "name": f"t8v_{name}", "group": 8, "mpe": 1,
+                      "entry": entry, "kind": "functional", "risk": 8,
+                      "values": t8v_value_names(), "params": {"op_index": i}})
+    for i, (name, linpixctl, z, store) in enumerate(PIXEL_TYPES):
+        entry = f"_t8p_{name}"
+        blocks.append(test_block(entry, _pixel_test(i, linpixctl, z, store)))
+        tests.append({"id": 200 + i, "name": f"t8p_{name}", "group": 8, "mpe": 1,
+                      "entry": entry, "kind": "functional", "risk": 8,
+                      "values": pixel_value_names(z, store),
+                      "params": {"linpixctl": linpixctl}})
     return header("T8: results and flags") + "".join(blocks), tests
 
 
@@ -939,7 +1141,7 @@ def main(argv=None):
                         ("t5_dma", 5)):
         forms = load_forms(Path(args.forms_dir) / f"{name}.toml")
         if group == 4:
-            forms += _store_alloc_forms()
+            forms += _store_alloc_forms() + _ways_forms()
         asm, tests = generate_forms(forms, group)
         if group == 4:
             extra_asm, extra_tests = generate_t4_extra()

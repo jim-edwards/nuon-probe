@@ -181,7 +181,11 @@ class BlobSizeTest(unittest.TestCase):
         sizes = {name: syms[name + "_end"] - addr for name, addr in syms.items()
                  if name + "_end" in syms}
         self.assertGreater(len(sizes), 50)
-        too_big = {n: s for n, s in sizes.items() if s > 4096}
+        # MPEs 1 and 2 have 4 KB of instruction RAM. The icache test runs
+        # only on MPE 0 (8 KB) and has to stay below the cache's slot.
+        from nuonprobe.gen_timing import ICACHE_SLOT
+        limit = {"_t4_icache": ICACHE_SLOT}
+        too_big = {n: s for n, s in sizes.items() if s > limit.get(n, 4096)}
         self.assertEqual(too_big, {})
 
 
