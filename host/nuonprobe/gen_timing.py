@@ -1060,6 +1060,12 @@ XY_CONFIGS = [
     ("type2_w16", "xy", T2 | 16, [(0, 0), (1, 0), (2, 0), (5, 1), (15, 2)]),
     ("type6_w16", "xy", T6 | 16, [(0, 0), (1, 0), (1, 1), (7, 2)]),
     ("uv_w16", "uv", T4 | 16, [(0, 0), (1, 0), (3, 2), (15, 3), (0x18000, 0)]),
+    # disc 1.7: the other bilinear forms, each with its own data type
+    ("ld_s_w16", "xy", 0xA << 20 | 16, [(0, 0), (1, 0), (3, 2), (15, 3)], "ld_s (xy),r4"),
+    ("ld_w_w16", "xy", 0x9 << 20 | 16, [(0, 0), (1, 0), (3, 2), (15, 3)], "ld_w (xy),r4"),
+    ("ld_b_w16", "xy", 0x8 << 20 | 16, [(0, 0), (1, 0), (3, 2), (15, 3)], "ld_b (xy),r4"),
+    ("ld_sv_w8", "xy", 0xC << 20 | 8, [(0, 0), (1, 0), (3, 2), (7, 3)], "ld_sv (xy),v1"),
+    ("ld_v_w4", "xy", 0xD << 20 | 4, [(0, 0), (1, 0), (3, 2), (1, 3)], "ld_v (xy),v1"),
 ]
 
 
@@ -1073,8 +1079,9 @@ def _xy_point(v):
     return v << 16 if v < 0x100 or v in (0x7FFF, 0x8000, 0x4000, 0xC000, 0x1000) else v
 
 
-def _xy_test(mode, ctl, points):
+def _xy_test(mode, ctl, points, op=None):
     regs = {"xy": ("xyctl", "xybase", "rx", "ry"), "uv": ("uvctl", "uvbase", "ru", "rv")}[mode]
+    op = op or f"ld_p ({mode}),v1"
 
     def body(asm):
         top = asm.label("fill")
@@ -1090,7 +1097,7 @@ def _xy_test(mode, ctl, points):
         for k, (x, y) in enumerate(points):
             for line in (f"mv_s #${_xy_point(x):08X},r16", f"st_s r16,{regs[2]}",
                          f"mv_s #${_xy_point(y):08X},r17", f"st_s r17,{regs[3]}", "nop",
-                         f"ld_p ({mode}),v1", "nop", "nop"):
+                         "mv_s #0,r4", "mv_s #0,r5", "mv_s #0,r6", op, "nop", "nop"):
                 asm(line)
             for e in range(3):
                 asm.store(f"r{4 + e}", 4 + 3 * k + e)
@@ -1244,9 +1251,9 @@ def generate_t8():
         blocks.append(test_block(entry, gen()))
         tests.append({"id": idx, "name": f"t8u_{name}", "group": 8, "mpe": 1, "entry": entry,
                       "kind": "functional", "risk": 8, "values": values})
-    for i, (name, mode, ctl, points) in enumerate(XY_CONFIGS):
+    for i, (name, mode, ctl, points, *op) in enumerate(XY_CONFIGS):
         entry = f"_t8xy_{name}"
-        blocks.append(test_block(entry, _xy_test(mode, ctl, points)))
+        blocks.append(test_block(entry, _xy_test(mode, ctl, points, *op)))
         tests.append({"id": 300 + i, "name": f"t8xy_{name}", "group": 8, "mpe": 1,
                       "entry": entry, "kind": "functional", "risk": 8,
                       "values": xy_value_names(points),
@@ -1258,7 +1265,7 @@ def generate_t8():
 # T9: dumps ------------------------------------------------------------------
 
 DUMP_CHUNK_BYTES = 256
-DUMP_PARAMS = 0x20100F00  # the runner leaves {buffer, size} here
+DUMP_PARAMS = 0x20100F00  # the runner leaves {buffer, size, pixel buffer} here
 DUMP_STAGE = 0x20100400
 DUMP_READ_CMD, DUMP_WRITE_CMD = 0x20100300, 0x20100340
 
@@ -1376,6 +1383,138 @@ def _dump_test(base, size, method, fail_after=0):
     return body
 
 
+# Disc 1.8: pixel (bilinear) DMA between MPE 2's data RAM and SDRAM, in the
+# 4 KB of SDRAM the runner sets aside for it. The command block is the SDK's (mml2d's mdmaCmdBlock):
+# flags, SDRAM base, X (length << 16 | position), Y, MPE address. Each test
+# clears 1 KB of SDRAM (or fills it with a pattern, for reads), runs one or
+# two pixel DMAs, and reports the 1 KB (or, for reads, what arrived).
+PIXDMA_SRC = SCRATCH              # pixels to write, in data RAM
+PIXDMA_PATTERN = SCRATCH          # for reads: the 1 KB written to SDRAM first
+PIXDMA_CMD = 0x20100400
+PIXDMA_ZERO = 0x20100440
+DMA_DUP = 1 << 26
+# (name, mode bits, xsize (pixels / 8), x, y, xlen, ylen, source kind, read,
+#  second DMA: (mode bits, source kind) or None)
+PIXDMA_TESTS = [
+    ("t4_corner", 4 << 4, 2, 0, 0, 8, 4, "w32", False, None),
+    ("t4_offset", 4 << 4, 2, 3, 2, 5, 3, "w32", False, None),
+    ("t4_xsize1", 4 << 4, 1, 0, 0, 8, 4, "w32", False, None),
+    ("t4_cluster", 1 << 11 | 4 << 4, 2, 0, 0, 8, 4, "w32", False, None),
+    ("t4_vertical", 1 << 8 | 4 << 4, 2, 0, 0, 4, 8, "w32", False, None),
+    ("t4_backwards", 4 << 4 | 1, 2, 0, 0, 8, 1, "w32", False, None),
+    ("t4_read", 4 << 4, 2, 0, 0, 8, 4, "w32", True, None),
+    ("t4_read_cluster", 1 << 11 | 4 << 4, 2, 0, 0, 8, 4, "w32", True, None),
+    ("t2_corner", 2 << 4, 2, 0, 0, 16, 2, "w16", False, None),
+    ("t8_convert", 8 << 4, 2, 0, 0, 8, 2, "yuv", False, None),
+    ("t5_z", 5 << 4, 2, 0, 0, 8, 2, "pz16", False, None),
+    # target Z is 100 everywhere; the second write's Z alternates 50 and 150,
+    # with ZZZ = 1: inhibit if target Z < transfer Z
+    ("t5_zcompare", 5 << 4, 2, 0, 0, 8, 1, "z100", False, (5 << 4 | 1 << 1, "z50_150")),
+]
+
+
+def pixdma_value_names():
+    return ["base", "pad1", "pad2", "pad3"] + [f"w{i}" for i in range(256)]
+
+
+def _pixdma_source(asm, kind, at=PIXDMA_SRC, count=32):
+    """32 longs at `at`: the pixels a write sends."""
+    top = asm.label("src")
+    asm(f"mv_s #${at:08X},r15")
+    asm("mv_s #0,r13")
+    asm(f"mv_s #{count},r14")
+    asm(f"{top}:")
+    if kind == "w32":       # $A5000000 + k * $10001
+        lines = ["copy r13,r16", "lsl #16,r16", "or r13,r16", "mv_s #$A5000000,r17",
+                 "or r17,r16"]
+    elif kind == "w16":     # halfwords $5A00 + 2k, $5A00 + 2k + 1
+        lines = ["copy r13,r16", "lsl #1,r16", "mv_s #$5A00,r17", "or r17,r16", "copy r16,r17",
+                 "add #1,r17", "lsl #16,r16", "or r17,r16"]
+    elif kind == "yuv":     # Y Cr Cb from k, low byte 0
+        lines = ["copy r13,r16", "mv_s #$01030500,r17", "mul r17,r16,>>#0,r16", "nop",
+                 "and #$FFFFFF00,r16"]
+    elif kind == "pz16":    # pixel $4000 + k, Z $1000 + k
+        lines = ["copy r13,r16", "add #$4000,r16", "lsl #16,r16", "copy r13,r17",
+                 "add #$1000,r17", "or r17,r16"]
+    elif kind == "z100":    # pixel $1111, Z 100
+        lines = ["mv_s #$11110064,r16"]
+    elif kind == "z50_150":  # pixel $2200 + k, Z 50 for even k, 150 for odd
+        lines = ["copy r13,r16", "add #$2200,r16", "lsl #16,r16", "copy r13,r17", "and #1,r17",
+                 "mv_s #100,r12", "mul r12,r17,>>#0,r17", "nop", "add #50,r17", "or r17,r16"]
+    for line in lines + ["st_s r16,(r15)", "add #4,r15", "add #1,r13", "sub #1,r14",
+                         f"bra ne,{top},nop"]:
+        asm(line)
+
+
+def _mdma_run(asm, cmd):
+    asm(f"mv_s #${cmd:08X},r17")
+    _dma_wait(asm, "mdmactl")
+    asm("st_s r17,mdmacptr")
+    act = asm.label("act")
+    for line in (f"{act}:", "ld_s mdmactl,r13", "nop", "and #$F,r13", f"bra ne,{act},nop"):
+        asm(line)
+
+
+def _linear_1k(asm, read, internal_reg, dup=False):
+    """Four 64-long linear DMAs between r18's 1 KB and internal_reg (or one
+    long repeated, for a clear)."""
+    flags = 64 << 16 | (DMA_READ if read else 0) | (DMA_DUP if dup else 0)
+    top = asm.label("lin")
+    for line in (f"mv_s r18,r20", f"mv_s {internal_reg},r21", "mv_s #4,r22", f"{top}:",
+                 f"mv_s #${PIXDMA_CMD:08X},r16", f"mv_s #${flags:08X},r13", "st_s r13,(r16)",
+                 "add #4,r16", "st_s r20,(r16)", "add #4,r16", "st_s r21,(r16)"):
+        asm(line)
+    _mdma_run(asm, PIXDMA_CMD)
+    for line in ("add #256,r20", "" if dup else "add #256,r21", "sub #1,r22",
+                 f"bra ne,{top},nop"):
+        if line:
+            asm(line)
+
+
+def _pixdma_cmd(asm, mode, xsize, x, y, xlen, ylen, read, internal):
+    flags = xsize << 16 | 3 << 14 | (DMA_READ if read else 0) | mode
+    for line in (f"mv_s #${PIXDMA_CMD:08X},r16", f"mv_s #${flags:08X},r13", "st_s r13,(r16)",
+                 "add #4,r16", "st_s r18,(r16)",
+                 "add #4,r16", f"mv_s #${xlen << 16 | x:08X},r13", "st_s r13,(r16)",
+                 "add #4,r16", f"mv_s #${ylen << 16 | y:08X},r13", "st_s r13,(r16)",
+                 "add #4,r16", f"mv_s #${internal:08X},r13", "st_s r13,(r16)"):
+        asm(line)
+    _mdma_run(asm, PIXDMA_CMD)
+
+
+def _pixdma_test(mode, xsize, x, y, xlen, ylen, kind, read, second):
+    def body(asm):
+        small = asm.label("small")
+        for line in (f"mv_s #${DUMP_PARAMS + 8:08X},r1", "ld_s (r1),r18", "nop",
+                     "cmp #0,r18", f"bra eq,{small},nop"):
+            asm(line)
+        asm.store("r18", 0)
+        if read:
+            # SDRAM gets word i = (2i) << 16 | (2i + 1)
+            top = asm.label("pat")
+            for line in (f"mv_s #${PIXDMA_PATTERN:08X},r15", "mv_s #0,r13", "mv_s #256,r14",
+                         f"{top}:", "copy r13,r16", "lsl #17,r16", "copy r13,r17", "lsl #1,r17",
+                         "add #1,r17", "or r17,r16", "st_s r16,(r15)", "add #4,r15",
+                         "add #1,r13", "sub #1,r14", f"bra ne,{top},nop",
+                         f"mv_s #${PIXDMA_PATTERN:08X},r23"):
+                asm(line)
+            _linear_1k(asm, False, "r23")
+            _pixdma_cmd(asm, mode, xsize, x, y, xlen, ylen, True, 0x20100010)
+        else:
+            for line in (f"mv_s #${PIXDMA_ZERO:08X},r23", "mv_s #0,r13", "st_s r13,(r23)"):
+                asm(line)
+            _linear_1k(asm, False, "r23", dup=True)
+            _pixdma_source(asm, kind)
+            _pixdma_cmd(asm, mode, xsize, x, y, xlen, ylen, False, PIXDMA_SRC)
+            if second:
+                _pixdma_source(asm, second[1])
+                _pixdma_cmd(asm, second[0], xsize, x, y, xlen, ylen, False, PIXDMA_SRC)
+            asm("mv_s #$20100010,r23")
+            _linear_1k(asm, True, "r23")
+        asm(f"{small}:")
+    return body
+
+
 def generate_t9(cap=None):
     """cap limits each region's size: the emulator streams audio far slower
     than the player, so its build dumps less."""
@@ -1394,6 +1533,19 @@ def generate_t9(cap=None):
             if fail:
                 t.update(nuance_only=True, expect_fault=True)
             tests.append(t)
+    # pixel DMA, on MPE 2, after every dump
+    for i, (name, mode, xsize, x, y, xlen, ylen, kind, read, second) in enumerate(PIXDMA_TESTS):
+        entry = f"_t9p_{name}"
+        blocks.append(test_block(entry, _pixdma_test(mode, xsize, x, y, xlen, ylen, kind, read,
+                                                     second)))
+        tests.append({"id": 0x200 + i, "name": f"pixdma_{name}_mpe2", "group": 9, "mpe": 2,
+                      "entry": entry, "kind": "functional", "risk": 9,
+                      "values": pixdma_value_names(),
+                      "params": {"mode": mode, "xsize": xsize, "x": x, "y": y, "xlen": xlen,
+                                 "ylen": ylen, "read": read},
+                      # Nuance's libretro core crashes on vertical and backward
+                      # pixel DMA
+                      **({"player_only": True} if mode & (1 << 9 | 1 << 8 | 1) else {})})
     return header("T9: dumps") + "".join(blocks), tests
 
 

@@ -28,12 +28,20 @@ def probe_version():
     return int(re.search(r"#define PROBE_VERSION (0x[0-9A-Fa-f]+)", text).group(1), 16)
 
 
-def run_audio(cof, frames, wav_out, timeout=300):
+def _runner_fast():
+    """Newer runners pace retro_run to the core's frame rate unless given
+    --fast; the probe wants its results as soon as the core can make them."""
+    out = subprocess.run([str(RUNNER), "--help"], capture_output=True, text=True)
+    return ["--fast"] if "--fast" in out.stdout + out.stderr else []
+
+
+def run_audio(cof, frames, wav_out, timeout=300, core=None):
     """Run the disc in the libretro core and save its audio."""
-    wav_out = Path(wav_out)
+    wav_out = Path(wav_out).resolve()
     with tempfile.TemporaryDirectory() as shots:
-        subprocess.run([str(RUNNER), "--frames", str(frames), "--wav", str(wav_out),
-                        "--out", shots, "--timeout", str(timeout), str(CORE), str(cof)],
+        subprocess.run([str(RUNNER), *_runner_fast(), "--frames", str(frames),
+                        "--wav", str(wav_out), "--out", shots, "--timeout", str(timeout),
+                        str(core or CORE), str(Path(cof).resolve())],
                        check=True, capture_output=True)
     return wav_out
 

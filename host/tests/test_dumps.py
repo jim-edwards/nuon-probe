@@ -50,9 +50,14 @@ class GenerateTest(unittest.TestCase):
         ids = {t["name"]: t["id"] for t in tests}
         self.assertEqual(ids["irom_dma_mpe1"], 16 + 10 * 4 + 1)
         for t in tests:
+            self.assertEqual(t["risk"], 9)
+            if t["name"].startswith("pixdma_"):
+                # disc 1.8's pixel DMA runs after every dump, on MPE 2
+                self.assertEqual((t["kind"], t["mpe"]), ("functional", 2))
+                self.assertGreaterEqual(t["id"], 0x200)
+                continue
             self.assertEqual(t["kind"], "dump")
             self.assertEqual(t["values"], ["bytes", "crc"])
-            self.assertEqual(t["risk"], 9)
 
     def test_local_dma_writes_from_the_region_itself(self):
         asm, _ = generate_t9()

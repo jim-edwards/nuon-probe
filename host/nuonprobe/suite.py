@@ -15,6 +15,7 @@ Each [[test]] has:
     timeout_us  optional, default 2,000,000
     expect_fault   optional: in Nuance this test is expected to fault
     nuance_only    optional: left out of the burned disc
+    player_only    optional: left out of the emulator build (it crashes Nuance)
     partner_mpe, partner_entry
                 optional: another MPE test started first and stopped after
 """
@@ -48,6 +49,7 @@ class Test:
     timeout_us: int = DEFAULT_TIMEOUT_US
     expect_fault: bool = False
     nuance_only: bool = False
+    player_only: bool = False
     partner_mpe: object = None
     partner_entry: str = ""
     source: str = ""
@@ -89,7 +91,9 @@ class Suite:
         self.tests = tests
 
     def ordered(self, nuance=False):
-        tests = [t for t in self.tests if nuance or not t.nuance_only]
+        tests = [t for t in self.tests
+                 if (t.player_only and not nuance) or (not t.player_only and
+                                                      (nuance or not t.nuance_only))]
         return sorted(tests, key=lambda t: (t.risk, t.group, t.id))
 
     def hash(self, nuance=False):

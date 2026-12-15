@@ -48,6 +48,11 @@ static int owned[4];
 static u32 zeros[DTRAM_SIZE / 4];
 static u32 *dump_buf;
 static u32 dump_buf_size;
+/* Pixel DMA goes between MPE memory and SDRAM only, and the dump buffer may
+   be in system RAM (Nuance's always is): these tests get 4 KB of SDRAM of
+   their own, on a 512-byte boundary, as the third word of the parameters. */
+#define PIX_BUF_BYTES 4096
+static u32 *pix_buf;
 static u32 fault_values[FAULT_VALUES];
 static u32 dump_params[4] __attribute__((aligned(128)));
 u32 current_test_id;
@@ -92,8 +97,10 @@ void mpe_setup(void)
     dump_buf = alloc_dump_buf(kMemSysRam);
     if (!dump_buf)
         dump_buf = alloc_dump_buf(kMemSDRAM);
+    pix_buf = _MemAlloc(PIX_BUF_BYTES, 512, kMemSDRAM);
     dump_params[0] = (u32)dump_buf;
     dump_params[1] = dump_buf_size;
+    dump_params[2] = (u32)pix_buf;
     /* MPELoad copies these by DMA, so they must be in memory, not the cache */
     _DCacheSyncRegion(dump_params, dump_params + 4);
     if (dump_buf)
@@ -116,7 +123,9 @@ void mpe_finish(void)
         _MemFree(values_buf);
     if (done_buf)
         _MemFree(done_buf);
-    dump_buf = values_buf = done_buf = 0;
+    if (pix_buf)
+        _MemFree(pix_buf);
+    dump_buf = values_buf = done_buf = pix_buf = 0;
     dump_buf_size = 0;
 }
 
