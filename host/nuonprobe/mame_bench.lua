@@ -21,6 +21,8 @@ local MPECTL = 0x20500000
 local EXCEPSRC = 0x20500010
 local EXCEPCLR = 0x20500020
 local PCEXEC = 0x20500070
+local DCACHECTL = 0x20500FF8
+local ICACHECTL = 0x20500FFC
 local MPE_GO = 0x2
 local MPE_GO_CLR = 0x1
 
@@ -38,6 +40,9 @@ local function stop_all()
 	for m = 0, 3 do
 		space(m):write_u32(MPECTL, MPE_GO_CLR)
 	end
+	-- MPE 0's caches as the player's BIOS leaves them (run 12's config_mpe0)
+	space(0):write_u32(DCACHECTL, 0x211)
+	space(0):write_u32(ICACHECTL, 0x32)
 end
 
 local function start(t)
