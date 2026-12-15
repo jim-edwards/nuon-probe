@@ -450,6 +450,63 @@ def _replace_forms():
     return forms
 
 
+# Disc 1.7: which accesses of a pattern miss. After 16 passes to settle,
+# two more passes are timed load by load: the video line counter (hcnt) is
+# read before each load and once at the end, into registers, since cache
+# fills land in data RAM over RESULTS. A miss shows as about 49 ticks more.
+TRACE_PATTERNS = ["ABCAD", "ABACAD", "ABCABD", "ADCDBDAC", "ADCDACAB", "ABCD"]
+TRACE_REGS = ["r0", "r2", "r3", "r11", "r12", "r13", "r14", "r15", "r16", "r17", "r20",
+              "r22", "r23", "r24", "r25", "r26", "r27", "r28", "r29", "r30", "r31"]
+TRACE_WARMUP = 16
+
+
+def trace_value_names(pattern):
+    return [f"pass{p}_{i}{line}" for p in range(2) for i, line in enumerate(pattern)] + ["end"]
+
+
+def _trace_test(pattern):
+    def step(asm, at, line):
+        offset = (ord(line) - ord("A")) * 0x800
+        if offset > at:
+            asm(f"add #{offset - at},r19")
+        elif offset < at:
+            asm(f"sub #{at - offset},r19")
+        return offset
+
+    def body(asm):
+        asm("mv_s #$40400000,r18")
+        asm("mv_s r18,r19")
+        warm = asm.label("warm")
+        asm(f"mv_s #{TRACE_WARMUP},r12")
+        asm(f"{warm}:")
+        at = 0
+        for line in pattern:
+            at = step(asm, at, line)
+            asm("ld_s (r19),r21")
+        asm("nop")
+        asm("mv_s r18,r19")
+        asm("sub #1,r12")
+        asm(f"bra ne,{warm},nop")
+        regs = iter(TRACE_REGS)
+        held = []
+        for _ in range(2):
+            at = 0
+            for line in pattern:
+                at = step(asm, at, line)
+                reg = next(regs)
+                asm.comm_read(COMM_VDG, VID_HCNT, reg)
+                held.append(reg)
+                asm("ld_s (r19),r21")
+                asm("nop")
+            asm("mv_s r18,r19")
+        reg = next(regs)
+        asm.comm_read(COMM_VDG, VID_HCNT, reg)
+        held.append(reg)
+        for i, reg in enumerate(held):
+            asm.store(reg, i)
+    return body
+
+
 def _ways_forms():
     """Loads from n lines one way-size (2 KB) apart, round and round: they
     all fall in one set of MPE 0's three-way data cache."""
@@ -526,12 +583,21 @@ def _icache_test(entry):
 def generate_t4_extra():
     """The store tests, as assembly and test definitions."""
     asm = _policy_test() + _evict_test() + _icache_test("_t4_icache")
+    trace_tests = []
+    for i, pattern in enumerate(TRACE_PATTERNS):
+        entry = f"_t4_trace_{pattern}"
+        asm += test_block(entry, _trace_test(pattern))
+        trace_tests.append({"id": 0x420 + i, "name": f"trace_{pattern}_mpe0", "group": 4,
+                            "mpe": 0, "entry": entry, "kind": "functional", "risk": 4,
+                            "values": trace_value_names(pattern),
+                            "params": {"pattern": pattern}})
     tests = [{"id": 0x400, "name": "store_policy_mpe0", "group": 4, "mpe": 0,
               "entry": "_t4_store_policy", "kind": "functional", "risk": 4,
               "values": POLICY_VALUES},
              {"id": 0x410, "name": "icache_mpe0", "group": 4, "mpe": 0,
               "entry": "_t4_icache", "kind": "functional", "risk": 4,
               "values": icache_value_names()},
+             *trace_tests,
              # after every other T4 test
              {"id": 0x7FF0, "name": "evict_mpe0", "group": 4, "mpe": 0,
               "entry": "_t4_evict", "kind": "functional", "risk": 4, "values": []}]
@@ -1031,6 +1097,122 @@ def _xy_test(mode, ctl, points):
     return body
 
 
+# Disc 1.7: the branch unit. Each condition is tried against each cc value,
+# written to cc first; the test reports cc as read back and a mask of the
+# conditions that branched.
+BRANCH_CONDITIONS = ["ne", "c0eq", "c1eq", "cc", "eq", "cs", "vc", "vs", "lt", "mvc", "mvs",
+                     "hi", "le", "ls", "pl", "mi", "gt", "t", "modmi", "modpl", "ge", "modge",
+                     "modlt", "c0ne", "c1ne", "cf0lo", "cf0hi", "cf1lo", "cf1hi"]
+BRANCH_CC = [0, 0x1, 0x2, 0x4, 0x8, 0x10, 0x20, 0x40, 0x80, 0x100, 0x200, 0x400,
+             0x3, 0x5, 0x6, 0x9, 0xA, 0xC, 0xD, 0xE, 0xF, 0x7FF, 0x60, 0x180, 0x600,
+             0x7FE, 0x123, 0x2C4, 0x51A, 0x3B7, 0x0B9, 0x6D2]
+BRANCH_TABLE = SCRATCH
+
+
+def branch_value_names():
+    return ([f"cc_read{i}" for i in range(len(BRANCH_CC))]
+            + [f"taken{i}" for i in range(len(BRANCH_CC))])
+
+
+def _branch_test():
+    def body(asm):
+        asm(f"mv_s #${BRANCH_TABLE:08X},r15")
+        for v in BRANCH_CC:
+            asm(f"mv_s #${v:X},r13")
+            asm("st_s r13,(r15)")
+            asm("add #4,r15")
+        top = asm.label("cc")
+        for line in (f"mv_s #${BRANCH_TABLE:08X},r19", "mv_s #RESULTS,r17",
+                     f"mv_s #RESULTS+{4 * len(BRANCH_CC)},r16", f"mv_s #{len(BRANCH_CC)},r22",
+                     f"{top}:", "ld_s (r19),r21", "nop", "mv_s #0,r20",
+                     "st_s r21,cc", "nop", "nop", "ld_s cc,r23", "nop", "st_s r23,(r17)"):
+            asm(line)
+        for k, cond in enumerate(BRANCH_CONDITIONS):
+            taken, after = asm.label("tk"), asm.label("nt")
+            for line in ("st_s r21,cc", "nop", "nop", f"bra {cond},{taken},nop",
+                         f"bra {after},nop", f"{taken}:", f"or #${1 << k:X},r20", f"{after}:"):
+                asm(line)
+        for line in ("st_s r20,(r16)", "add #4,r19", "add #4,r17", "add #4,r16",
+                     "sub #1,r22", f"bra ne,{top},nop"):
+            asm(line)
+    return body
+
+
+# The loop counters: each start value is written, then counted down three
+# times with dec, reading the counter and cc after each.
+COUNTER_STARTS = [0, 1, 2, 3, 0xFFFF, 0x10000, 0x12345678]
+
+
+def counter_value_names():
+    return [f"{c}_{i}_{what}" for c in ("rc0", "rc1") for i in range(len(COUNTER_STARTS))
+            for what in ("read", "dec1", "cc1", "dec2", "cc2", "dec3", "cc3")]
+
+
+def _counter_test():
+    def body(asm):
+        n = 0
+        for c in ("rc0", "rc1"):
+            for v in COUNTER_STARTS:
+                for line in ("st_s #0,cc", f"mv_s #${v:X},r20", f"st_s r20,{c}", "nop",
+                             f"ld_s {c},r21", "nop", "nop"):
+                    asm(line)
+                asm.store("r21", n)
+                n += 1
+                for _ in range(3):
+                    for line in (f"dec {c}", "nop", f"ld_s {c},r21", "nop", "ld_s cc,r22", "nop",
+                                 "nop"):
+                        asm(line)
+                    asm.store("r21", n)
+                    asm.store("r22", n + 1)
+                    n += 2
+    return body
+
+
+# modulo and range on each index register against its range, and addr.
+INDEX_RANGE = {"rx": ("xyrange", 10 << 16 | 7), "ry": ("xyrange", 10 << 16 | 7),
+               "ru": ("uvrange", 5 << 16 | 3), "rv": ("uvrange", 5 << 16 | 3)}
+INDEX_VALUES = [-12, -10, -3, -1, 0, 3, 6, 7, 9, 10, 11, 19, 20, 25]
+ADDR_OPS = [("rx", "addr #1,rx", 0), ("rx", "addr #-1,rx", 0), ("ry", "addr r20,ry", 0x30000),
+            ("ru", "addr #$8000,ru", 0x10000), ("rv", "addr r20,rv", -0x18000)]
+
+
+def index_value_names(regs, addr):
+    names = [f"{reg}_{i}_{w}" for reg in regs for i in range(len(INDEX_VALUES))
+             for w in ("modulo", "cc_modulo", "cc_range")]
+    return names + ([f"addr{i}" for i in range(len(ADDR_OPS))] if addr else [])
+
+
+def _index_test(regs, addr):
+    """Two tests, as one is too big for MPE 1's instruction RAM."""
+    def body(asm):
+        for rng, value in sorted({INDEX_RANGE[r] for r in regs}):
+            asm(f"mv_s #${value:08X},r20")
+            asm(f"st_s r20,{rng}")
+        n = 0
+        for reg in regs:
+            for v in INDEX_VALUES:
+                fixed = (v << 16) & 0xFFFFFFFF
+                for line in ("st_s #0,cc", f"mv_s #${fixed:08X},r20", f"st_s r20,{reg}", "nop",
+                             f"modulo {reg}", "nop", f"ld_s {reg},r21", "nop", "ld_s cc,r22",
+                             "nop", "nop"):
+                    asm(line)
+                asm.store("r21", n)
+                asm.store("r22", n + 1)
+                for line in ("st_s #0,cc", f"st_s r20,{reg}", "nop", f"range {reg}", "nop",
+                             "ld_s cc,r22", "nop", "nop"):
+                    asm(line)
+                asm.store("r22", n + 2)
+                n += 3
+        for reg, op, r20 in (ADDR_OPS if addr else ()):
+            for line in (f"mv_s #${0x20000:08X},r21", f"st_s r21,{reg}",
+                         f"mv_s #${r20 & 0xFFFFFFFF:08X},r20", "nop", op, "nop",
+                         f"ld_s {reg},r21", "nop", "nop"):
+                asm(line)
+            asm.store("r21", n)
+            n += 1
+    return body
+
+
 def generate_t8():
     blocks, tests = [], []
     for i, (name, packet, result, cc) in enumerate(T8_OPS):
@@ -1052,6 +1234,16 @@ def generate_t8():
                       "entry": entry, "kind": "functional", "risk": 8,
                       "values": pixel_value_names(z, store),
                       "params": {"linpixctl": linpixctl}})
+    for name, idx, gen, values in (("branch_conditions", 400, _branch_test, branch_value_names()),
+                                   ("counters", 401, _counter_test, counter_value_names()),
+                                   ("index_xy", 402, lambda: _index_test(("rx", "ry"), False),
+                                    index_value_names(("rx", "ry"), False)),
+                                   ("index_uv", 403, lambda: _index_test(("ru", "rv"), True),
+                                    index_value_names(("ru", "rv"), True))):
+        entry = f"_t8u_{name}"
+        blocks.append(test_block(entry, gen()))
+        tests.append({"id": idx, "name": f"t8u_{name}", "group": 8, "mpe": 1, "entry": entry,
+                      "kind": "functional", "risk": 8, "values": values})
     for i, (name, mode, ctl, points) in enumerate(XY_CONFIGS):
         entry = f"_t8xy_{name}"
         blocks.append(test_block(entry, _xy_test(mode, ctl, points)))
