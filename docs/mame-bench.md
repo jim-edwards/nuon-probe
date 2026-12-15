@@ -54,7 +54,8 @@ Two kinds of values are left out of the comparison:
   within 2% of the player's. A test with no other values whose stamps give
   no figures (no clock answered) shows as `timing`.
 - **Carried values**: `cc_at_start`, the `start_*` cache tags and the
-  fourth element after `ld_p` (`ld_p<n>_3`, which `ld_p` leaves alone) hold
+  fourth element after `ld_p` (`ld_p<n>_3`, which `ld_p` leaves alone) and
+  `iram_before` (what instruction RAM held) hold
   what the test before left on the MPE, which depends on the order the tests
   ran in.
 
