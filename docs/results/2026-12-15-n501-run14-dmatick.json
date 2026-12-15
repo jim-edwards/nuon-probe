@@ -1,0 +1,532 @@
+{
+ "boot_nonce": 1984595845,
+ "captured": "2026-12-15T12:46:39.086953",
+ "channel": {
+  "link": "ok"
+ },
+ "chip": "Aries 2 (MMP-L3C)",
+ "disc_version": 65549,
+ "dumps": {},
+ "from": "link",
+ "log": [
+  "dump buffer 2048 KB at 4054CD00"
+ ],
+ "player": "DVD-N501",
+ "run_end": {
+  "sent": 46,
+  "skipped": 0
+ },
+ "run_id": "2026-12-15-n501-v113-dmatick",
+ "sample_rate": 0,
+ "suite_hash": 2555156504,
+ "suite_matches": true,
+ "summary": {},
+ "tests": {
+  "dmatick_main_read_127_mpe1": {
+   "derived": {},
+   "elapsed_us": 951,
+   "id": 83886349,
+   "status": "ok",
+   "values": {
+    "active_ticks": 2031,
+    "repeats": 8,
+    "window_ticks": 432
+   }
+  },
+  "dmatick_main_read_12_mpe1": {
+   "derived": {},
+   "elapsed_us": 1120,
+   "id": 83886342,
+   "status": "ok",
+   "values": {
+    "active_ticks": 371,
+    "repeats": 8,
+    "window_ticks": 192
+   }
+  },
+  "dmatick_main_read_16_mpe1": {
+   "derived": {},
+   "elapsed_us": 1134,
+   "id": 83886343,
+   "status": "ok",
+   "values": {
+    "active_ticks": 333,
+    "repeats": 8,
+    "window_ticks": 208
+   }
+  },
+  "dmatick_main_read_1_mpe1": {
+   "derived": {},
+   "elapsed_us": 1034,
+   "id": 83886336,
+   "status": "ok",
+   "values": {
+    "active_ticks": 212,
+    "repeats": 8,
+    "window_ticks": 176
+   }
+  },
+  "dmatick_main_read_24_mpe1": {
+   "derived": {},
+   "elapsed_us": 990,
+   "id": 83886344,
+   "status": "ok",
+   "values": {
+    "active_ticks": 430,
+    "repeats": 8,
+    "window_ticks": 224
+   }
+  },
+  "dmatick_main_read_2_mpe1": {
+   "derived": {},
+   "elapsed_us": 984,
+   "id": 83886337,
+   "status": "ok",
+   "values": {
+    "active_ticks": 260,
+    "repeats": 8,
+    "window_ticks": 176
+   }
+  },
+  "dmatick_main_read_32_mpe1": {
+   "derived": {},
+   "elapsed_us": 990,
+   "id": 83886345,
+   "status": "ok",
+   "values": {
+    "active_ticks": 486,
+    "repeats": 8,
+    "window_ticks": 240
+   }
+  },
+  "dmatick_main_read_3_mpe1": {
+   "derived": {},
+   "elapsed_us": 973,
+   "id": 83886338,
+   "status": "ok",
+   "values": {
+    "active_ticks": 273,
+    "repeats": 8,
+    "window_ticks": 176
+   }
+  },
+  "dmatick_main_read_48_mpe1": {
+   "derived": {},
+   "elapsed_us": 1122,
+   "id": 83886346,
+   "status": "ok",
+   "values": {
+    "active_ticks": 634,
+    "repeats": 8,
+    "window_ticks": 272
+   }
+  },
+  "dmatick_main_read_4_mpe1": {
+   "derived": {},
+   "elapsed_us": 988,
+   "id": 83886339,
+   "status": "ok",
+   "values": {
+    "active_ticks": 300,
+    "repeats": 8,
+    "window_ticks": 176
+   }
+  },
+  "dmatick_main_read_64_mpe1": {
+   "derived": {},
+   "elapsed_us": 1114,
+   "id": 83886347,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1085,
+    "repeats": 8,
+    "window_ticks": 304
+   }
+  },
+  "dmatick_main_read_6_mpe1": {
+   "derived": {},
+   "elapsed_us": 977,
+   "id": 83886340,
+   "status": "ok",
+   "values": {
+    "active_ticks": 314,
+    "repeats": 8,
+    "window_ticks": 192
+   }
+  },
+  "dmatick_main_read_8_mpe1": {
+   "derived": {},
+   "elapsed_us": 977,
+   "id": 83886341,
+   "status": "ok",
+   "values": {
+    "active_ticks": 329,
+    "repeats": 8,
+    "window_ticks": 192
+   }
+  },
+  "dmatick_main_read_96_mpe1": {
+   "derived": {},
+   "elapsed_us": 1143,
+   "id": 83886348,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1383,
+    "repeats": 8,
+    "window_ticks": 368
+   }
+  },
+  "dmatick_main_write_127_mpe1": {
+   "derived": {},
+   "elapsed_us": 1105,
+   "id": 83886363,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1634,
+    "repeats": 8,
+    "window_ticks": 432
+   }
+  },
+  "dmatick_main_write_12_mpe1": {
+   "derived": {},
+   "elapsed_us": 1094,
+   "id": 83886356,
+   "status": "ok",
+   "values": {
+    "active_ticks": 218,
+    "repeats": 8,
+    "window_ticks": 192
+   }
+  },
+  "dmatick_main_write_16_mpe1": {
+   "derived": {},
+   "elapsed_us": 1088,
+   "id": 83886357,
+   "status": "ok",
+   "values": {
+    "active_ticks": 246,
+    "repeats": 8,
+    "window_ticks": 208
+   }
+  },
+  "dmatick_main_write_1_mpe1": {
+   "derived": {},
+   "elapsed_us": 1136,
+   "id": 83886350,
+   "status": "ok",
+   "values": {
+    "active_ticks": 131,
+    "repeats": 8,
+    "window_ticks": 176
+   }
+  },
+  "dmatick_main_write_24_mpe1": {
+   "derived": {},
+   "elapsed_us": 1103,
+   "id": 83886358,
+   "status": "ok",
+   "values": {
+    "active_ticks": 288,
+    "repeats": 8,
+    "window_ticks": 224
+   }
+  },
+  "dmatick_main_write_2_mpe1": {
+   "derived": {},
+   "elapsed_us": 980,
+   "id": 83886351,
+   "status": "ok",
+   "values": {
+    "active_ticks": 129,
+    "repeats": 8,
+    "window_ticks": 176
+   }
+  },
+  "dmatick_main_write_32_mpe1": {
+   "derived": {},
+   "elapsed_us": 984,
+   "id": 83886359,
+   "status": "ok",
+   "values": {
+    "active_ticks": 347,
+    "repeats": 8,
+    "window_ticks": 240
+   }
+  },
+  "dmatick_main_write_3_mpe1": {
+   "derived": {},
+   "elapsed_us": 1246,
+   "id": 83886352,
+   "status": "ok",
+   "values": {
+    "active_ticks": 136,
+    "repeats": 8,
+    "window_ticks": 176
+   }
+  },
+  "dmatick_main_write_48_mpe1": {
+   "derived": {},
+   "elapsed_us": 1197,
+   "id": 83886360,
+   "status": "ok",
+   "values": {
+    "active_ticks": 475,
+    "repeats": 8,
+    "window_ticks": 272
+   }
+  },
+  "dmatick_main_write_4_mpe1": {
+   "derived": {},
+   "elapsed_us": 1451,
+   "id": 83886353,
+   "status": "ok",
+   "values": {
+    "active_ticks": 147,
+    "repeats": 8,
+    "window_ticks": 176
+   }
+  },
+  "dmatick_main_write_64_mpe1": {
+   "derived": {},
+   "elapsed_us": 994,
+   "id": 83886361,
+   "status": "ok",
+   "values": {
+    "active_ticks": 661,
+    "repeats": 8,
+    "window_ticks": 304
+   }
+  },
+  "dmatick_main_write_6_mpe1": {
+   "derived": {},
+   "elapsed_us": 1372,
+   "id": 83886354,
+   "status": "ok",
+   "values": {
+    "active_ticks": 153,
+    "repeats": 8,
+    "window_ticks": 192
+   }
+  },
+  "dmatick_main_write_8_mpe1": {
+   "derived": {},
+   "elapsed_us": 1226,
+   "id": 83886355,
+   "status": "ok",
+   "values": {
+    "active_ticks": 170,
+    "repeats": 8,
+    "window_ticks": 192
+   }
+  },
+  "dmatick_main_write_96_mpe1": {
+   "derived": {},
+   "elapsed_us": 1121,
+   "id": 83886362,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1600,
+    "repeats": 8,
+    "window_ticks": 368
+   }
+  },
+  "dmatick_other_read_128_mpe1": {
+   "derived": {},
+   "elapsed_us": 979,
+   "id": 83886371,
+   "status": "ok",
+   "values": {
+    "active_ticks": 2101,
+    "repeats": 8,
+    "window_ticks": 576
+   }
+  },
+  "dmatick_other_read_16_mpe1": {
+   "derived": {},
+   "elapsed_us": 969,
+   "id": 83886368,
+   "status": "ok",
+   "values": {
+    "active_ticks": 664,
+    "repeats": 8,
+    "window_ticks": 240
+   }
+  },
+  "dmatick_other_read_1_mpe1": {
+   "derived": {},
+   "elapsed_us": 1119,
+   "id": 83886364,
+   "status": "ok",
+   "values": {
+    "active_ticks": 475,
+    "repeats": 8,
+    "window_ticks": 192
+   }
+  },
+  "dmatick_other_read_255_mpe1": {
+   "derived": {},
+   "elapsed_us": 1180,
+   "id": 83886372,
+   "status": "ok",
+   "values": {
+    "active_ticks": 3878,
+    "repeats": 8,
+    "window_ticks": 960
+   }
+  },
+  "dmatick_other_read_2_mpe1": {
+   "derived": {},
+   "elapsed_us": 987,
+   "id": 83886365,
+   "status": "ok",
+   "values": {
+    "active_ticks": 359,
+    "repeats": 8,
+    "window_ticks": 208
+   }
+  },
+  "dmatick_other_read_32_mpe1": {
+   "derived": {},
+   "elapsed_us": 1125,
+   "id": 83886369,
+   "status": "ok",
+   "values": {
+    "active_ticks": 802,
+    "repeats": 8,
+    "window_ticks": 288
+   }
+  },
+  "dmatick_other_read_4_mpe1": {
+   "derived": {},
+   "elapsed_us": 1135,
+   "id": 83886366,
+   "status": "ok",
+   "values": {
+    "active_ticks": 373,
+    "repeats": 8,
+    "window_ticks": 208
+   }
+  },
+  "dmatick_other_read_64_mpe1": {
+   "derived": {},
+   "elapsed_us": 1018,
+   "id": 83886370,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1322,
+    "repeats": 8,
+    "window_ticks": 384
+   }
+  },
+  "dmatick_other_read_8_mpe1": {
+   "derived": {},
+   "elapsed_us": 1207,
+   "id": 83886367,
+   "status": "ok",
+   "values": {
+    "active_ticks": 382,
+    "repeats": 8,
+    "window_ticks": 224
+   }
+  },
+  "dmatick_other_write_128_mpe1": {
+   "derived": {},
+   "elapsed_us": 1144,
+   "id": 83886380,
+   "status": "ok",
+   "values": {
+    "active_ticks": 2056,
+    "repeats": 8,
+    "window_ticks": 576
+   }
+  },
+  "dmatick_other_write_16_mpe1": {
+   "derived": {},
+   "elapsed_us": 1165,
+   "id": 83886377,
+   "status": "ok",
+   "values": {
+    "active_ticks": 483,
+    "repeats": 8,
+    "window_ticks": 240
+   }
+  },
+  "dmatick_other_write_1_mpe1": {
+   "derived": {},
+   "elapsed_us": 979,
+   "id": 83886373,
+   "status": "ok",
+   "values": {
+    "active_ticks": 408,
+    "repeats": 8,
+    "window_ticks": 192
+   }
+  },
+  "dmatick_other_write_255_mpe1": {
+   "derived": {},
+   "elapsed_us": 1168,
+   "id": 83886381,
+   "status": "ok",
+   "values": {
+    "active_ticks": 3817,
+    "repeats": 8,
+    "window_ticks": 960
+   }
+  },
+  "dmatick_other_write_2_mpe1": {
+   "derived": {},
+   "elapsed_us": 1144,
+   "id": 83886374,
+   "status": "ok",
+   "values": {
+    "active_ticks": 302,
+    "repeats": 8,
+    "window_ticks": 208
+   }
+  },
+  "dmatick_other_write_32_mpe1": {
+   "derived": {},
+   "elapsed_us": 1005,
+   "id": 83886378,
+   "status": "ok",
+   "values": {
+    "active_ticks": 849,
+    "repeats": 8,
+    "window_ticks": 288
+   }
+  },
+  "dmatick_other_write_4_mpe1": {
+   "derived": {},
+   "elapsed_us": 1016,
+   "id": 83886375,
+   "status": "ok",
+   "values": {
+    "active_ticks": 380,
+    "repeats": 8,
+    "window_ticks": 208
+   }
+  },
+  "dmatick_other_write_64_mpe1": {
+   "derived": {},
+   "elapsed_us": 1125,
+   "id": 83886379,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1259,
+    "repeats": 8,
+    "window_ticks": 384
+   }
+  },
+  "dmatick_other_write_8_mpe1": {
+   "derived": {},
+   "elapsed_us": 992,
+   "id": 83886376,
+   "status": "ok",
+   "values": {
+    "active_ticks": 485,
+    "repeats": 8,
+    "window_ticks": 224
+   }
+  }
+ }
+}
