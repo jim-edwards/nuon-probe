@@ -582,37 +582,63 @@ def _icache_test(entry):
 
 # Disc 1.10: MPE 0's data cache tags, read after every access. Run 10's dump
 # of the tag RAM ($20400000) held one word per line, way-major: way w, set s
-# at $20400000 + w * $100 + s * 4, the line's address with bit 0 set, and
-# zeros from $20400300. Lines A-E, 2 KB apart in the runner's buffer, all
-# fall in set 0, and DMA has written word j of line k as $CA00kk0j. After
-# the start and after each access the test records set 0's three tags, the
-# word at $20400300 and dcachectl; at the end, the 32-byte slot of data RAM
-# that holds each line's first word. Lower case is a store, to the line's
-# fifth word, so the scan still finds the line. Cache fills land over
-# RESULTS, so the values are kept above the cache until the end.
+# at $20400000 + w * $100 + s * 4, the line's address with bit 0 set. DMA
+# writes word j of line k as $CA00kk0j: lines A-E fall in set 0, 2 KB
+# apart, and (disc 1.11) F-J in set 1, $20 on. After the start and after
+# each access the test records the three tags of sets 0 and 1 and
+# dcachectl; at the end, the 32-byte slot of data RAM that holds each
+# line's first word. An upper-case letter loads the line's first word; a
+# lower-case one stores to word 4 of it, or to the word given by the digit
+# after it. Cache fills land over RESULTS, so the values are kept above the
+# cache until the end.
 DCTAG_SEQUENCES = [
     ("ABCAD", "ABCAD" * 4),
     ("ADCDACAB", "ADCDACAB" * 3),
     # 40 accesses over five lines in a fixed shuffled order
     ("rand", "EBCDAECBDCEABDEACDBCEDABCAEBDECABDACEBDA"),
     ("store", "ABCaDBEcADbEAeCD"),
+    # Disc 1.11: does a hit or fill in set 1 move the way set 0 fills next?
+    ("sets", "ABCAFDGBHAFCIDJEGABFHCJ"),
+    ("sets_rand", "FBGDAHCIEJBFDGAICHEJFAGB"),
+    # which tag bits a store sets, by word, and a store miss followed by
+    # loads
+    ("dirty", "Aa0Bb7Cc0c1c2c3c4c5c6c7Dd3e2FAGH"),
 ]
 DCTAG_CMD = 0x20101800
 DCTAG_STAGE = 0x20101840
 DCTAG_TABLE = 0x20101880
 DCTAG_VALS = 0x20101A00
-DCTAG_FIELDS = ["way0", "way1", "way2", "state", "dcachectl"]
-DCTAG_LINES = "ABCDE"
+DCTAG_FIELDS = ["s0w0", "s0w1", "s0w2", "s1w0", "s1w1", "s1w2", "dcachectl"]
+DCTAG_LINES = "ABCDEFGHIJ"
+
+
+def dctag_steps(seq):
+    """(line, word, store) for each access of a sequence."""
+    steps, i = [], 0
+    while i < len(seq):
+        c = seq[i]
+        i += 1
+        word = 0 if c.isupper() else 4
+        if c.islower() and i < len(seq) and seq[i].isdigit():
+            word = int(seq[i])
+            i += 1
+        steps.append((DCTAG_LINES.index(c.upper()), word, c.islower()))
+    return steps
+
+
+def _dctag_line_offset(k):
+    return (k % 5) * 0x800 + (k // 5) * 0x20
 
 
 def dctag_value_names(seq):
-    steps = ["start"] + [f"{i}{c}" for i, c in enumerate(seq)]
+    steps = ["start"] + [f"{i}{'abcdefghij'[k] if st else DCTAG_LINES[k]}{w if st else ''}"
+                         for i, (k, w, st) in enumerate(dctag_steps(seq))]
     return ([f"{s}_{f}" for s in steps for f in DCTAG_FIELDS]
             + [f"slot_{c}" for c in DCTAG_LINES])
 
 
 def _dctag_record(asm):
-    for addr in (0x20400000, 0x20400100, 0x20400200, 0x20400300):
+    for addr in (0x20400000, 0x20400100, 0x20400200, 0x20400004, 0x20400104, 0x20400204):
         for line in (f"mv_s #${addr:08X},r1", "ld_s (r1),r2", "nop", "st_s r2,(r16)",
                      "add #4,r16"):
             asm(line)
@@ -623,32 +649,35 @@ def _dctag_record(asm):
 def _dctag_test(index, seq):
     nvalues = len(dctag_value_names(seq))
     slots = DCTAG_VALS + 4 * (nvalues - len(DCTAG_LINES))
+    steps = dctag_steps(seq)
 
     def body(asm):
         skip = asm.label("small")
         for line in (f"mv_s #${DUMP_PARAMS + 4:08X},r1", "ld_s (r1),r14", "nop",
-                     "cmp #$50000,r14", f"bra lt,{skip},nop",
+                     f"cmp #${0x30000 + (len(DCTAG_SEQUENCES) + 1) * 0x4000:X},r14",
+                     f"bra lt,{skip},nop",
                      f"mv_s #${DUMP_PARAMS:08X},r1", "ld_s (r1),r18", "nop",
                      f"add #${0x30000 + index * 0x4000:X},r18", "mv_s #$FFFFF800,r2",
                      "and r2,r18"):
             asm(line)
-        # the five marked lines, written by DMA past the cache
+        # the marked lines, written by DMA past the cache
         for k in range(len(DCTAG_LINES)):
             fill = asm.label("fill")
             for line in (f"mv_s #${DCTAG_STAGE:08X},r15", f"mv_s #${0xCA000000 | k << 8:08X},r13",
                          "mv_s #8,r14", f"{fill}:", "st_s r13,(r15)", "add #4,r15",
                          "add #1,r13", "sub #1,r14", f"bra ne,{fill},nop",
                          f"mv_s #${DCTAG_CMD:08X},r16", f"mv_s #${8 << 16:08X},r13",
-                         "st_s r13,(r16)", "copy r18,r13", f"add #${k * 0x800:X},r13",
+                         "st_s r13,(r16)", "copy r18,r13",
+                         f"add #${_dctag_line_offset(k):X},r13",
                          "add #4,r16", "st_s r13,(r16)", f"mv_s #${DCTAG_STAGE:08X},r13",
                          "add #4,r16", "st_s r13,(r16)"):
                 asm(line)
             _policy_dma(asm, DCTAG_CMD)
-        # the sequence, as line offsets (bit 0: store)
+        # the sequence, as addresses from the first line (bit 0: store)
         asm(f"mv_s #${DCTAG_TABLE:08X},r15")
-        for c in seq:
-            off = (ord(c.upper()) - ord("A")) * 0x800 | (1 if c.islower() else 0)
-            for line in (f"mv_s #${off:X},r13", "st_s r13,(r15)", "add #4,r15"):
+        for k, word, store in steps:
+            entry = _dctag_line_offset(k) + 4 * word + (1 if store else 0)
+            for line in (f"mv_s #${entry:X},r13", "st_s r13,(r15)", "add #4,r15"):
                 asm(line)
         # no slot found yet
         asm(f"mv_s #${slots:08X},r15")
@@ -659,11 +688,11 @@ def _dctag_test(index, seq):
         asm(f"mv_s #${DCTAG_VALS:08X},r16")
         _dctag_record(asm)
         step, store, done = asm.label("step"), asm.label("st"), asm.label("did")
-        for line in (f"mv_s #${DCTAG_TABLE:08X},r15", f"mv_s #{len(seq)},r14",
+        for line in (f"mv_s #${DCTAG_TABLE:08X},r15", f"mv_s #{len(steps)},r14",
                      "mv_s #$5A5A5A5A,r20", f"{step}:", "ld_s (r15),r13", "nop",
                      "add r18,r13", "btst #0,r13", f"bra ne,{store},nop",
                      "ld_s (r13),r21", "nop", f"bra {done},nop",
-                     f"{store}:", "add #15,r13", "st_s r20,(r13)", f"{done}:"):
+                     f"{store}:", "sub #1,r13", "st_s r20,(r13)", f"{done}:"):
             asm(line)
         _dctag_record(asm)
         for line in ("add #4,r15", "sub #1,r14", f"bra ne,{step},nop"):
@@ -679,7 +708,7 @@ def _dctag_test(index, seq):
                      f"{nxt}:", "add #32,r15", "add #1,r14", "cmp #192,r14",
                      f"bra ne,{slot},nop"):
             asm(line)
-        if any(c.islower() for c in seq):
+        if any(st for _, _, st in steps):
             # write the dirty lines back, into the buffer
             asm("mv_s r18,r23")
             asm("sub #$20000,r23")
@@ -1800,22 +1829,38 @@ PIXMAP2_TESTS = [
     # a base off the 512-byte boundary
     ("t4_base80", 4 << 4, 2, 0, 0, 16, 8, "p32", 0x8080),
     ("t4_base200", 4 << 4, 2, 0, 0, 16, 8, "p32", 0x8200),
+    # Disc 1.11: 8-bit pixels (type 3), $80 + k, recorded as byte indexes
+    ("t3_w32_16x8", 3 << 4, 4, 0, 0, 16, 8, "p8", 0x8000),
+    ("t3_w32_right", 3 << 4, 4, 16, 0, 16, 8, "p8", 0x8000),
+    ("t3_w32_lower", 3 << 4, 4, 0, 8, 16, 8, "p8", 0x8000),
+    # and 4-bit (type 1): a block of zeros with fifteen marked pixels at
+    # PIXMAP_POINTS, pixel i holding i + 1, recorded as nibble indexes
+    ("t1_w64_points", 1 << 4, 8, 0, 0, 64, 32, "p4pts", 0x8000),
+    ("t1_w128_points", 1 << 4, 16, 0, 0, 64, 32, "p4pts", 0x8000),
 ]
 PIX_BUF_BYTES = 0x20000
 PIXMAP2_FOUND = 0x80000000
 PIXMAP2_SWAPPED = 0x10000
+PIXMAP_POINTS = [(0, 0), (1, 0), (2, 0), (4, 0), (8, 0), (16, 0), (32, 0), (0, 1), (0, 2),
+                 (0, 4), (0, 8), (0, 16), (3, 5), (9, 10), (33, 17)]
 
 
 def pixmap2_value_names(xlen, ylen, kind):
     n = xlen * ylen
-    names = ["base", "others", "other_value", "other_index"] + [f"p{k}" for k in range(n)]
+    names = ["base", "others", "other_value", "other_index"]
+    if kind == "p4pts":
+        return names + [f"v{i + 1}" for i in range(len(PIXMAP_POINTS))]
+    names += [f"p{k}" for k in range(n)]
     return names + ([f"z{k}" for k in range(n)] if kind.startswith("pz") else [])
 
 
 def _pixmap2_source(asm, kind, n):
     """The pixels (and Zs) for pixel k, from PIXMAP_SRC."""
     top = asm.label("src")
-    words = {"p32": n, "p16": n // 2, "pz16": n, "pz32": n}[kind]
+    if kind == "p4pts":
+        _pixmap2_points(asm, n)
+        return
+    words = {"p32": n, "p16": n // 2, "pz16": n, "pz32": n, "p8": n // 4}[kind]
     for line in (f"mv_s #${PIXMAP_SRC:08X},r15", "mv_s #0,r13", f"mv_s #{words},r14", f"{top}:"):
         asm(line)
     if kind in ("p32", "pz32"):     # $A5kk00kk, then for type 6 Z $5Akk00kk
@@ -1824,6 +1869,9 @@ def _pixmap2_source(asm, kind, n):
         if kind == "pz32":
             lines += ["mv_s #$FF00FF,r17", "and r17,r16", "mv_s #$5A000000,r17", "or r17,r16",
                       "st_s r16,(r15)", "add #4,r15"]
+    elif kind == "p8":            # bytes $80 + 4i to $80 + 4i + 3
+        lines = ["copy r13,r16", "lsl #2,r16", "mv_s #$01010101,r17", "mul r17,r16,>>#0,r16",
+                 "nop", "mv_s #$80818283,r17", "add r17,r16", "st_s r16,(r15)", "add #4,r15"]
     elif kind == "p16":           # halfwords $8000 + 2i, $8000 + 2i + 1
         lines = ["copy r13,r16", "lsl #1,r16", "mv_s #$8000,r17", "or r17,r16",
                  "copy r16,r17", "add #1,r17", "lsl #16,r16", "or r17,r16",
@@ -1834,6 +1882,22 @@ def _pixmap2_source(asm, kind, n):
                  "st_s r16,(r15)", "add #4,r15"]
     for line in lines + ["add #1,r13", "sub #1,r14", f"bra ne,{top},nop"]:
         asm(line)
+
+
+def _pixmap2_points(asm, n):
+    """n 4-bit pixels, all 0 but PIXMAP_POINTS (in a 64-pixel-wide block)."""
+    top = asm.label("src")
+    for line in (f"mv_s #${PIXMAP_SRC:08X},r15", "mv_s #0,r13", f"mv_s #{n // 8},r14",
+                 f"{top}:", "st_s r13,(r15)", "add #4,r15", "sub #1,r14", f"bra ne,{top},nop"):
+        asm(line)
+    longs = {}
+    for i, (px, py) in enumerate(PIXMAP_POINTS):
+        k = py * 64 + px
+        longs[k // 8] = longs.get(k // 8, 0) | (i + 1) << (28 - 4 * (k % 8))
+    for index, value in sorted(longs.items()):
+        for line in (f"mv_s #${PIXMAP_SRC + 4 * index:08X},r15", f"mv_s #${value:08X},r13",
+                     "st_s r13,(r15)"):
+            asm(line)
 
 
 def _pixmap2_test(mode, xsize, x, y, xlen, ylen, kind, offset):
@@ -1892,7 +1956,28 @@ def _pixmap2_test(mode, xsize, x, y, xlen, ylen, kind, offset):
                          f"st_s {value_reg},(r20)"):
                 asm(line)
 
-        if kind in ("p32", "pz32"):
+        if kind in ("p8", "p4pts"):
+            # bytes (pixel $80 + k) or nibbles (pixel i + 1), from the top
+            bits, per = (8, 4) if kind == "p8" else (4, 8)
+            unit, nothing = asm.label("unit"), asm.label("none")
+            for line in ("copy r13,r21", f"mv_s #{per},r22", f"{unit}:",
+                         "copy r21,r16", f"lsr #{32 - bits},r16"):
+                asm(line)
+            if kind == "p8":
+                asm("btst #7,r16")
+                asm(f"bra eq,{nothing},nop")
+                asm("and #$7F,r16")
+            else:
+                asm("cmp #0,r16")
+                asm(f"bra eq,{nothing},nop")
+                asm("sub #1,r16")
+            for line in ("copy r24,r17", f"lsl #{per.bit_length() - 1},r17", f"add #{per},r17",
+                         "sub r22,r17", "or r26,r17"):
+                asm(line)
+            record(asm, 16, "r17")
+            for line in (f"{nothing}:", f"lsl #{bits},r21", "sub #1,r22", f"bra ne,{unit},nop"):
+                asm(line)
+        elif kind in ("p32", "pz32"):
             found, swapped = asm.label("whole"), asm.label("swapped")
             is_z, odd, out = asm.label("z"), asm.label("odd"), asm.label("out")
             for line in ("copy r24,r17", "or r26,r17", "copy r13,r16", "and #$FF,r16",

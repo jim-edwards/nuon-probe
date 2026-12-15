@@ -84,6 +84,18 @@ class SuiteTest(unittest.TestCase):
             self.assertEqual(len(suite.ordered(nuance=False)), 2)
             self.assertEqual(len(suite.ordered(nuance=True)), 3)
 
+    def test_player_only_kept_for_a_fixed_core_on_request(self):
+        text = TWO + '\n[[test]]\nid = 3\nname = "crash"\ngroup = 0\nmpe = 1\n' \
+                     'entry = "_t_crash"\nkind = "functional"\nrisk = 9\nvalues = []\n' \
+                     'player_only = true\n'
+        with tempfile.TemporaryDirectory() as d:
+            write(d, "a.toml", text)
+            suite = load_suite(d)
+            self.assertEqual(len(suite.ordered(nuance=False)), 3)
+            self.assertEqual(len(suite.ordered(nuance=True)), 2)
+            suite.player_only_too = True
+            self.assertEqual(len(suite.ordered(nuance=True)), 3)
+
     def test_json_lists_tests_and_hash(self):
         with tempfile.TemporaryDirectory() as d:
             write(d, "a.toml", TWO)

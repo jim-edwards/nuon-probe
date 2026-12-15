@@ -89,11 +89,13 @@ def _check(t, where):
 class Suite:
     def __init__(self, tests):
         self.tests = tests
+        # an emulator build with the player_only tests, for a fixed core
+        self.player_only_too = False
 
     def ordered(self, nuance=False):
         tests = [t for t in self.tests
-                 if (t.player_only and not nuance) or (not t.player_only and
-                                                      (nuance or not t.nuance_only))]
+                 if (t.player_only and (not nuance or self.player_only_too))
+                 or (not t.player_only and (nuance or not t.nuance_only))]
         return sorted(tests, key=lambda t: (t.risk, t.group, t.id))
 
     def hash(self, nuance=False):
@@ -174,8 +176,11 @@ def main(argv=None):
     p.add_argument("suite_json")
     p.add_argument("--nuance", action="store_true", help="include nuance_only tests")
     p.add_argument("--extra", action="append", default=[], help="directory of generated tests")
+    p.add_argument("--player-only-too", action="store_true",
+                   help="with --nuance, keep the player_only tests too")
     args = p.parse_args(argv)
     suite = load_suite(args.suite_dir, args.extra)
+    suite.player_only_too = args.player_only_too
     generate_table(suite, args.table_s, args.nuance)
     generate_json(suite, args.suite_json, args.nuance)
 
