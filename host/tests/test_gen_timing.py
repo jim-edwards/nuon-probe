@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from nuonprobe.gen_timing import (TIMING_VALUES, generate_forms, load_forms)
+from nuonprobe.gen_timing import (DMA_TICK_SAMPLE, TIMING_VALUES, generate_forms,
+                                  generate_t5_extra, load_forms, row_forms)
 from nuonprobe.results import derive_timing
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -165,6 +166,43 @@ class HazardObserveTest(unittest.TestCase):
 
 
 @unittest.skipUnless(LLAMA.exists(), "VM Labs SDK not found")
+class DmaTickTest(unittest.TestCase):
+    def test_one_test_per_length_and_bus(self):
+        _, tests = generate_t5_extra()
+        names = {t["name"] for t in tests}
+        for n in (1, 4, 64, 127):
+            self.assertIn(f"dmatick_main_read_{n}_mpe1", names)
+            self.assertIn(f"dmatick_main_write_{n}_mpe1", names)
+        self.assertIn("dmatick_other_read_255_mpe1", names)
+        self.assertIn("dmatick_other_write_255_mpe1", names)
+        t = next(t for t in tests if t["name"] == "dmatick_main_read_4_mpe1")
+        self.assertEqual(t["values"], ["active_ticks", "repeats", "window_ticks"])
+        self.assertEqual(len({t["id"] for t in tests}), len(tests))
+
+    def test_every_packet_of_the_window_samples(self):
+        asm, _ = generate_t5_extra()
+        block = asm.split("_t5_dmatick_main_read_4:")[1].split("_t5_dmatick_main_read_4_end")[0]
+        samples = [l for l in block.splitlines() if DMA_TICK_SAMPLE in l]
+        self.assertEqual(len(samples), 16)
+
+    @unittest.skipUnless(LLAMA.exists(), "VM Labs SDK not found")
+    def test_dma_tick_source_assembles(self):
+        asm, _ = generate_t5_extra()
+        proc = assemble('\t.include "test.i"\n\t.include "timing.i"\n\t.text\n' + asm)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+
+class RowFormsTest(unittest.TestCase):
+    def test_lines_one_set_apart_on_both_buses(self):
+        forms = {f.name: f for f in row_forms()}
+        self.assertIn("rowmiss_main_2k", forms)
+        self.assertIn("rowmiss_system_1024k", forms)
+        f = forms["rowmiss_main_64k"]
+        self.assertEqual(f.packets, ["ld_s ({m}),{b}", "add #$10000,{m}"])
+        self.assertEqual((f.repeat, f.mpes, f.base), (4, (0,), 0x40400000))
+        self.assertEqual(forms["rowmiss_system_64k"].base, 0x80400000)
+
+
 class BlobSizeTest(unittest.TestCase):
     def test_every_mpe_test_fits_instruction_ram(self):
         cof = ROOT / "build" / "probe.cof"

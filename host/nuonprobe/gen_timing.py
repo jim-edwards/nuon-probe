@@ -515,6 +515,19 @@ def _ways_forms():
             for n in (1, 2, 3, 4, 5, 6, 8)]
 
 
+# Disc 1.13: misses that differ only in how far apart the lines are. Four
+# lines a multiple of the way size apart share a set, so going round them
+# every load misses; the distance moves them across SDRAM rows and banks.
+ROW_DISTANCES_K = (2, 4, 8, 16, 32, 64, 256, 1024)
+
+
+def row_forms():
+    return [Form(f"rowmiss_{bus}_{k}k", ["ld_s ({m}),{b}", f"add #${k * 1024:X},{{m}}"],
+                 repeat=4, loops=256, mpes=(0,), base=base, per_loop=("mv_s r18,{m}",))
+            for bus, base in (("main", 0x40400000), ("system", 0x80400000))
+            for k in ROW_DISTANCES_K]
+
+
 # MPE 0's instruction cache is 8 KB, direct-mapped. If it keeps its lines in
 # instruction RAM, as the data cache does in data RAM, a line at address A
 # goes to $20300000 + (A & $1FFF). The code it runs from SDRAM is placed so
@@ -910,6 +923,79 @@ def _timed_form(form):
         for line in form.teardown:
             asm(_regs(line))
     return body
+
+
+# Disc 1.13: how long one DMA keeps mdmactl or odmactl active, to the tick.
+# After starting it, every packet loads the control register, masks the
+# value loaded two packets before to the active count and adds the one
+# masked a packet before to a sum, so every tick is sampled; the loop's
+# counter and branch ride in the same packets, so the loop costs nothing.
+# The sum over several transfers, less a fixed offset from the pipeline,
+# is the time the DMA was active.
+DMA_TICK_SAMPLE = "addm r12,r20,r20"
+DMA_TICK_REPEATS = 8
+DMA_TICK_LENGTHS = {"main": (1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 127),
+                    "other": (1, 2, 4, 8, 16, 32, 64, 128, 255)}
+
+
+def _dma_tick_test(bus, read, longs):
+    ctl, ptr = ("mdmactl", "mdmacptr") if bus == "main" else ("odmactl", "odmacptr")
+    flags = longs << 16 | (DMA_READ if read else 0)
+    # an estimate of the time, with room to spare, in 16-tick loops
+    window = (40 + 2 * longs if bus == "main" else 60 + 3 * longs) + 128
+    loops = (window + 15) // 16
+
+    def body(asm):
+        if bus == "main":
+            # the runner's buffer, in Main Bus SDRAM, both ways
+            asm(f"mv_s #${DUMP_PARAMS:08X},r1")
+            asm("ld_s (r1),r16")
+            asm("nop")
+        else:
+            # reads from System Bus SDRAM; writes into MPE 2's data RAM, idle
+            asm(f"mv_s #${0x80400000 if read else 0x21100600:08X},r16")
+        for line in (f"mv_s #${DMA_CMD:08X},r17", f"mv_s #${flags:08X},r13", "st_s r13,(r17)",
+                     f"mv_s #${DMA_CMD + 4:08X},r15", "st_s r16,(r15)",
+                     f"mv_s #${DMA_CMD + 8:08X},r15", f"mv_s #${DMA_INTERNAL:08X},r13",
+                     "st_s r13,(r15)", "mv_s #0,r20", f"mv_s #{DMA_TICK_REPEATS},r22"):
+            asm(line)
+        rep, idle, top = asm.label("rep"), asm.label("idle"), asm.label("tick")
+        asm(f"{rep}:")
+        _dma_wait(asm, ctl)
+        for line in (f"{idle}:", f"ld_s {ctl},r13", "nop", "and #$F,r13", f"bra ne,{idle},nop",
+                     "mv_s #0,r12", "mv_s #0,r13", f"st_s #{loops},rc0", f"st_s r17,{ptr}",
+                     f"{top}:"):
+            asm(line)
+        for i in range(16):
+            extra = {12: "|dec rc0", 13: f"|bra c0ne,{top}"}.get(i, "")
+            _packet(asm, f"ld_s {ctl},r13|and #$F,r13,r12|{DMA_TICK_SAMPLE}{extra}")
+        for line in ("sub #1,r22", f"bra ne,{rep},nop"):
+            asm(line)
+        _dma_wait(asm, ctl)
+        asm("mv_s #RESULTS,r1")
+        asm("st_s r20,(r1)")
+        asm("add #4,r1")
+        asm(f"mv_s #{DMA_TICK_REPEATS},r13")
+        asm("st_s r13,(r1)")
+        asm("add #4,r1")
+        asm(f"mv_s #{loops * 16},r13")
+        asm("st_s r13,(r1)")
+    return body
+
+
+def generate_t5_extra():
+    asm, tests = "", []
+    for bus in ("main", "other"):
+        for read in (True, False):
+            for longs in DMA_TICK_LENGTHS[bus]:
+                name = f"dmatick_{bus}_{'read' if read else 'write'}_{longs}"
+                entry = f"_t5_{name}"
+                asm += test_block(entry, _dma_tick_test(bus, read, longs))
+                tests.append({"id": 0x100 + len(tests), "name": f"{name}_mpe1", "group": 5,
+                              "mpe": 1, "entry": entry, "kind": "functional", "risk": 5,
+                              "values": ["active_ticks", "repeats", "window_ticks"],
+                              "params": {"bus": bus, "read": read, "longs": longs}})
+    return asm, tests
 
 
 def generate_forms(forms, group):
@@ -2164,13 +2250,16 @@ def main(argv=None):
                         ("t5_dma", 5)):
         forms = load_forms(Path(args.forms_dir) / f"{name}.toml")
         if group == 4:
-            forms += _store_alloc_forms() + _ways_forms() + _replace_forms()
+            forms += _store_alloc_forms() + _ways_forms() + _replace_forms() + row_forms()
         asm, tests = generate_forms(forms, group)
         if group == 4:
             extra_asm, extra_tests = generate_t4_extra()
             asm += extra_asm
             tests += extra_tests
         if group == 5:
+            extra_asm, extra_tests = generate_t5_extra()
+            asm += extra_asm
+            tests += extra_tests
             asm += "".join(_partner_dma(bus) for bus in sorted(
                 {f.partner_entry.rsplit("_", 1)[1] for f in forms if f.partner_entry}))
         (out / f"{name}.s").write_text(asm)
