@@ -168,3 +168,36 @@ still misses by 3 to 9%, and Main Bus writes are not linear in length. A
 probe sweep over lengths, timed with an unrolled poll, would settle it.
 
 Next: the data and instruction caches.
+
+## Fourth full run: the caches
+
+Against `nuon-dev` at `97c44cbef0`: MPE 0's data and instruction caches,
+with data cache timing. 838 tests compared in 2.1 seconds. Cache tests
+start from the tags and way pointer the player recorded when it began them.
+
+| Status | Tests |
+| --- | --- |
+| ok | 777 |
+| diff | 54 |
+| timing (no figures) | 4 |
+| status (timed out in MAME) | 3 |
+
+| Group | ok | Left over, and why |
+| --- | --- | --- |
+| T0 identity | 1 of 5 | `mpectl` bits the BIOS sets, `intsrc`, the video unit's configuration registers |
+| T1 time base | – | the Communication Bus round trip and the timers |
+| T2 instructions | 216 of 216 | |
+| T3 hazards | 306 of 306 | |
+| T4 memory | 118 of 139 | SDRAM timing beyond a fixed miss cost: strides of 256 and 512 bytes, `replace_*`, and `trace_*`, whose values are raw counter stamps per load |
+| T5 DMA | 0 of 21 | DMA timing |
+| T7 interrupts | 0 of 3 | interrupts |
+| T8 functional | 81 of 81 | |
+| T9 dumps | 55 of 64 | the control register dumps; the second half of `irom_dma` |
+
+Every cache tag test matches: one way pointer for the whole cache, a miss
+filling the way after it, dirty bits, the store miss that fills a tick
+late, write-back that DMA does not see. Hits cost a tick for each way
+searched past the last one used, as the manual says, and a miss 46 ticks
+from Main Bus SDRAM and 72 from the System Bus.
+
+Next: interrupts.
