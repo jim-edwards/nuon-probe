@@ -201,3 +201,14 @@ searched past the last one used, as the manual says, and a miss 46 ticks
 from Main Bus SDRAM and 72 from the System Bus.
 
 Next: interrupts.
+
+## Fifth full run: interrupts
+
+Against `nuon-dev` at `3689092049`: interrupts, with five ticks from
+a software interrupt to its handler. 780 tests match (838 compared); the
+three T7 tests now match, and nothing else changed.
+
+What is left needs more than the bench has: DMA timing and SDRAM timing
+past a fixed miss cost want new measurements; the control register dumps
+and the second half of `irom_dma` hold state a bench run cannot have; T1
+wants the Communication Bus round trip and running timers.
