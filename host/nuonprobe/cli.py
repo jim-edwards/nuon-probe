@@ -1,10 +1,11 @@
 # Copyright (c) 2026 Jim Edwards. BSD-3-Clause, see LICENSE.
-"""python3 -m nuonprobe capture | link-run | decode | compare
+"""python3 -m nuonprobe capture | link-run | decode | compare | mame-bench
 
 capture   record S/PDIF and component video from the player into a run dir
 link-run  run the link build on a player through the debugger, then decode
 decode    turn a run dir's captures into results.json and dumps/
 compare   list the tests whose results differ between two runs
+mame-bench  run the link build's MPE tests in MAME and compare them with a run
 """
 
 import argparse
@@ -17,7 +18,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from . import linkrun, results
+from . import linkrun, mamebench, results
 from .frames import CHANNEL_TEST, RESULT, FrameDecoder, channel_pattern
 from .pcm import check_channel, iter_words, swap_words
 from .video import decode_frames_from_video, pages_to_words
@@ -183,6 +184,19 @@ def main(argv=None):
     m = sub.add_parser("compare", help="compare two decoded runs")
     m.add_argument("a", type=Path)
     m.add_argument("b", type=Path)
+    mb = sub.add_parser("mame-bench", help="run the MPE tests in MAME, compare with a run")
+    mb.add_argument("--mame", type=Path, default=Path.home() / "sand" / "mame" / "n501")
+    mb.add_argument("--rompath", type=Path, default=Path.home() / "sand" / "nuon" / "roms")
+    mb.add_argument("--elf", type=Path, default=ROOT / "build" / "link" / "probe.elf")
+    mb.add_argument("--suite", type=Path, default=ROOT / "build" / "link" / "suite.json")
+    mb.add_argument("--hw", type=Path,
+                    default=ROOT / "docs" / "results" / "2026-12-15-n501-run12.json")
+    mb.add_argument("--only", help="a regex: run only the tests whose names match")
+    mb.add_argument("--out", type=Path, default=ROOT / "results" / "mame-bench")
+    mb.add_argument("--timeout-ms", type=int, default=mamebench.DEFAULT_TIMEOUT_MS,
+                    help="emulated time a test may take, at most")
+    mb.add_argument("--seconds", type=int, default=1200, help="wall-clock limit for MAME")
+    mb.add_argument("--log", action="store_true", help="pass -log to MAME (error.log)")
     args = p.parse_args(argv)
 
     if args.cmd == "capture":
@@ -205,6 +219,13 @@ def main(argv=None):
             return json.loads(path.read_text())
         for diff in compare(load(args.a), load(args.b)):
             print(f"{diff['name']}:\n  a: {diff['a']}\n  b: {diff['b']}")
+    elif args.cmd == "mame-bench":
+        res, lines = mamebench.run(args.mame, args.rompath, args.elf, args.suite, args.hw,
+                                   args.out, args.only, args.timeout_ms, args.seconds, args.log)
+        for name, r in sorted(res.items()):
+            if r["status"] != "ok":
+                print(f"{name}: {r['status']} {r['matched']}/{r['total']} {r['first_diff'] or ''}")
+        print("\n".join(lines))
     return 0
 
 

@@ -1,0 +1,193 @@
+# Copyright (c) 2026 Jim Edwards. BSD-3-Clause, see LICENSE.
+"""Run the probe's MPE tests in MAME and compare them with a hardware run.
+
+Each test's code is taken out of the link build's ELF, between its entry
+label and <entry>_end, the same block the probe copies to an MPE's
+instruction RAM. mame_bench.lua loads and runs the blocks one by one on the
+n501 machine's MPEs and prints a line per test; compare() checks the values
+against a results.json from the player.
+"""
+
+import json
+import os
+import re
+import struct
+import subprocess
+from pathlib import Path
+
+LUA_SCRIPT = Path(__file__).with_name("mame_bench.lua")
+DEFAULT_TIMEOUT_MS = 100
+
+SHT_PROGBITS = 1
+SHT_SYMTAB = 2
+
+
+def _sections(data):
+    if data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 2:
+        raise ValueError("not a 32-bit big-endian ELF file")
+    shoff, = struct.unpack_from(">I", data, 0x20)
+    shentsize, shnum = struct.unpack_from(">HH", data, 0x2E)
+    secs = []
+    for i in range(shnum):
+        name, stype, flags, addr, off, size, link, info, align, entsize = \
+            struct.unpack_from(">10I", data, shoff + i * shentsize)
+        secs.append({"type": stype, "addr": addr, "off": off, "size": size,
+                     "link": link, "entsize": entsize})
+    return secs
+
+
+def elf_symbols(path):
+    data = Path(path).read_bytes()
+    secs = _sections(data)
+    syms = {}
+    for s in secs:
+        if s["type"] != SHT_SYMTAB:
+            continue
+        strtab = secs[s["link"]]
+        for off in range(s["off"], s["off"] + s["size"], s["entsize"] or 16):
+            name, value = struct.unpack_from(">II", data, off)
+            if not name:
+                continue
+            start = strtab["off"] + name
+            end = data.index(b"\0", start)
+            syms[data[start:end].decode("latin-1")] = value
+    return syms
+
+
+def elf_bytes(path, start, end):
+    data = Path(path).read_bytes()
+    for s in _sections(data):
+        if s["type"] == SHT_PROGBITS and s["addr"] <= start and end <= s["addr"] + s["size"]:
+            off = s["off"] + start - s["addr"]
+            return data[off:off + end - start]
+    raise ValueError(f"{start:08x}-{end:08x} is not in a loaded section")
+
+
+def bench_tests(elf, suite, only=None, timeout_ms=DEFAULT_TIMEOUT_MS):
+    """The suite's tests that run alone on MPE 0, 1 or 2, with their code.
+
+    Tests with a partner MPE, and the probe's own tests on MPE 3, are left out.
+    """
+    syms = elf_symbols(elf)
+    pattern = re.compile(only) if only else None
+    tests = []
+    for t in suite["tests"]:
+        if t["mpe"] not in (0, 1, 2) or t.get("partner_entry"):
+            continue
+        if pattern and not pattern.search(t["name"]):
+            continue
+        start, end = syms.get(t["entry"]), syms.get(t["entry"] + "_end")
+        if start is None or end is None:
+            continue
+        tests.append({"name": t["name"], "mpe": t["mpe"], "entry": start,
+                      "code": elf_bytes(elf, start, end), "nvalues": len(t["values"]),
+                      "timeout_ms": min(timeout_ms, t["timeout_us"] // 1000 + 1)})
+    return tests
+
+
+def write_lua_data(tests, path):
+    lines = ["return {"]
+    for t in tests:
+        lines.append(f'  {{ name = "{t["name"]}", mpe = {t["mpe"]}, code = "{t["code"].hex()}", '
+                     f'nvalues = {t["nvalues"]}, timeout_ms = {t["timeout_ms"]} }},')
+    lines.append("}")
+    Path(path).write_text("\n".join(lines) + "\n")
+
+
+def run_mame(mame, rompath, data_lua, out_txt, seconds=600, log=False):
+    env = dict(os.environ, NUON_BENCH_DATA=str(data_lua), NUON_BENCH_OUT=str(out_txt),
+               SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
+    cmd = [str(mame), "n501", "-rompath", str(rompath), "-video", "none", "-sound", "none",
+           "-nothrottle", "-skip_gameinfo", "-noreadconfig", "-autoboot_script", str(LUA_SCRIPT)]
+    if log:
+        cmd.append("-log")
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=seconds,
+                          cwd=Path(out_txt).parent)
+    out = Path(out_txt)
+    if not out.exists():
+        raise RuntimeError(f"MAME wrote no results (exit {proc.returncode}):\n"
+                           f"{proc.stdout[-2000:]}{proc.stderr[-2000:]}")
+    return out.read_text().splitlines()
+
+
+def parse_output(lines):
+    """Lines 'bench <name> <status> <hex values...>'; anything else is ignored."""
+    got = {}
+    for line in lines:
+        fields = line.split()
+        if len(fields) < 3 or fields[0] != "bench":
+            continue
+        got[fields[1]] = {"status": fields[2], "values": [int(v, 16) for v in fields[3:]]}
+    return got
+
+
+def _expected(hw_test, spec):
+    if hw_test["status"] == "fault":
+        names = ["excepsrc", "pcexec"]
+    else:
+        names = spec["values"]
+    return names, [hw_test["values"].get(n) for n in names]
+
+
+def compare(bench, hw_results, suite):
+    """Per test: status 'ok' (all values match), 'diff', 'status' (one ran
+    to the end and the other did not), or 'missing' (not run in MAME)."""
+    out = {}
+    for spec in suite["tests"]:
+        name = spec["name"]
+        hw = hw_results["tests"].get(name)
+        if hw is None or hw["status"] not in ("ok", "fault"):
+            continue
+        names, want = _expected(hw, spec)
+        got = bench.get(name)
+        if got is None:
+            out[name] = {"status": "missing", "matched": 0, "total": len(names), "first_diff": None}
+            continue
+        if got["status"] != hw["status"]:
+            out[name] = {"status": "status", "matched": 0, "total": len(names),
+                         "first_diff": f"status: hw {hw['status']} mame {got['status']}"}
+            continue
+        matched, first = 0, None
+        for i, (n, w) in enumerate(zip(names, want)):
+            g = got["values"][i] if i < len(got["values"]) else None
+            if g == w:
+                matched += 1
+            elif first is None:
+                first = f"{n}: hw {w} mame {g}"
+        out[name] = {"status": "ok" if first is None else "diff", "matched": matched,
+                     "total": len(names), "first_diff": first}
+    return out
+
+
+def summary(results, suite):
+    """One line per group: tests matching / compared, and how the rest differ."""
+    groups = {}
+    for spec in suite["tests"]:
+        r = results.get(spec["name"])
+        if r is None:
+            continue
+        g = groups.setdefault(spec["group"], {})
+        g[r["status"]] = g.get(r["status"], 0) + 1
+    lines = []
+    for group in sorted(groups):
+        counts = groups[group]
+        total = sum(counts.values())
+        rest = ", ".join(f"{k} {v}" for k, v in sorted(counts.items()) if k != "ok")
+        lines.append(f"T{group}: {counts.get('ok', 0)}/{total} match" + (f" ({rest})" if rest else ""))
+    return lines
+
+
+def run(mame, rompath, elf, suite_path, hw_path, out_dir, only=None,
+        timeout_ms=DEFAULT_TIMEOUT_MS, seconds=600, log=False):
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    suite = json.loads(Path(suite_path).read_text())
+    tests = bench_tests(elf, suite, only, timeout_ms)
+    data = out_dir / "bench_data.lua"
+    write_lua_data(tests, data)
+    lines = run_mame(mame, rompath, data.resolve(), (out_dir / "bench.txt").resolve(), seconds, log)
+    bench = parse_output(lines)
+    results = compare(bench, json.loads(Path(hw_path).read_text()), suite)
+    results = {k: v for k, v in results.items() if k in {t["name"] for t in tests}}
+    (out_dir / "compare.json").write_text(json.dumps(results, indent=1, sort_keys=True) + "\n")
+    return results, summary(results, suite)
