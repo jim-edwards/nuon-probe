@@ -128,3 +128,42 @@ chrominance normalisation, `st_p` saturates chroma to 0..255 as it does
 luma, not to -128..127.
 
 Next: the caches, DMA and interrupts.
+
+## Third full run: DMA
+
+Against `nuon-dev` at `41e807a8f2`: Main Bus and Other Bus linear DMA,
+and pixel DMA with the N501's tiled pixel maps. 838 tests compared in
+2.1 seconds; dumps are now checked by CRC.
+
+| Status | Tests |
+| --- | --- |
+| ok | 741 |
+| diff | 89 |
+| status (timed out in MAME) | 4 |
+| timing (no figures) | 4 |
+
+| Group | ok | Left over, and why |
+| --- | --- | --- |
+| T0 identity | 1 of 5 | `mpectl` bits the BIOS sets, `intsrc`, the video unit's configuration registers |
+| T1 time base | – | the Communication Bus round trip and the timers |
+| T2 instructions | 216 of 216 | |
+| T3 hazards | 306 of 306 | |
+| T4 memory | 82 of 139 | the data and instruction caches |
+| T5 DMA | 0 of 21 | DMA timing: MAME completes a command at once |
+| T7 interrupts | 0 of 3 | interrupts |
+| T8 functional | 81 of 81 | |
+| T9 dumps | 55 of 64 | `ctlreg_*` (6): the control registers hold live pipeline state and values the BIOS set, so these dumps cannot match a bench run; `irom_dma_*` (3): their second 32 KB is whatever the dump buffer held, which `store_policy` writes through MPE 0's data cache |
+
+All 46 pixel DMA and pixel map tests match: every tiled layout, clusters,
+backward and vertical transfers, type 8 conversion, Z tiles and Z compare.
+One thing the bench showed that the earlier runs had not: a 32-bit Z has
+its halves swapped for odd x, as its pixel does.
+
+DMA timing waits for better measurements. Each T5 test polls `mdmactl` in
+a 6-tick loop, so a fixed latency gives group times in steps of 6, while
+the player's averages fall between them (its DMA competes with the video
+unit's on the Main Bus). The best linear latency per bus and direction
+still misses by 3 to 9%, and Main Bus writes are not linear in length. A
+probe sweep over lengths, timed with an unrolled poll, would settle it.
+
+Next: the data and instruction caches.
