@@ -33,6 +33,27 @@ TIMING = re.compile(r"^(body|over)_|(^|_)(vcnt2?|hcnt|timerpre|timer[0-2])$")
 # from the stamps, which take out the stamps' own cost and the start time.
 TIMING_FIGURES = ("cycles_per_group", "cycles_per_packet", "read_cost_vdg_ticks", "loop_vdg_ticks")
 TIMING_TOLERANCE = 0.02
+# DMA times on the player vary more between runs: up to 11.5% between runs
+# 12 and 15 for the same T5 test, so T5 is compared within 12%.
+DMA_TOLERANCE = 0.12
+# dmatick tests sum the ticks their transfers were active: compared by the
+# time per transfer, within DMA_TOLERANCE.
+DMA_TICKS = "active_ticks"
+
+
+def _tolerance(spec):
+    return DMA_TOLERANCE if spec.get("group") == 5 else TIMING_TOLERANCE
+
+
+def _dma_ticks_diff(spec, hw, values):
+    """None when the ticks per transfer agree, else a description."""
+    names = spec["values"]
+    mine = dict(zip(names, values))
+    a = hw["values"][DMA_TICKS] / max(hw["values"]["repeats"], 1)
+    b = (mine.get(DMA_TICKS) or 0) / max(mine.get("repeats") or 0, 1)
+    if abs(a - b) > _tolerance(spec) * max(abs(a), 1e-9):
+        return f"ticks_per_transfer: hw {a} mame {b}"
+    return None
 
 
 def _timing_diff(spec, hw, values):
@@ -46,7 +67,7 @@ def _timing_diff(spec, hw, values):
         return False
     for f in figures:
         a, b = theirs.get(f), mine.get(f)
-        if a is None or b is None or abs(a - b) > TIMING_TOLERANCE * max(abs(a), 1e-9):
+        if a is None or b is None or abs(a - b) > _tolerance(spec) * max(abs(a), 1e-9):
             return f"{f}: hw {a} mame {b}"
     return None
 
@@ -222,7 +243,8 @@ def compare(bench, hw_results, suite):
     to the end and the other did not), 'timing' (it only has timing values,
     and MAME gave no stamps to compare), or 'missing' (not run in MAME).
     A timing test's stamps count as one value: its derived figures, which
-    must be within TIMING_TOLERANCE of the player's."""
+    must be within TIMING_TOLERANCE of the player's (DMA_TOLERANCE for
+    DMA); so does a dmatick test's active time, per transfer."""
     out = {}
     for spec in suite["tests"]:
         name = spec["name"]
@@ -240,7 +262,7 @@ def compare(bench, hw_results, suite):
             continue
         matched, total, first = 0, 0, None
         for i, (n, w) in enumerate(zip(names, want)):
-            if CARRIED.match(n) or TIMING.search(n):
+            if CARRIED.match(n) or TIMING.search(n) or n == DMA_TICKS:
                 continue
             total += 1
             g = got["values"][i] if i < len(got["values"]) else None
@@ -256,6 +278,13 @@ def compare(bench, hw_results, suite):
                     matched += 1
                 elif first is None:
                     first = timing
+        if hw["status"] == "ok" and DMA_TICKS in names:
+            total += 1
+            ticks = _dma_ticks_diff(spec, hw, got["values"])
+            if ticks is None:
+                matched += 1
+            elif first is None:
+                first = ticks
         status = "timing" if total == 0 else "ok" if first is None else "diff"
         out[name] = {"status": status, "matched": matched, "total": total, "first_diff": first}
     return out

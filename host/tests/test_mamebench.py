@@ -184,6 +184,31 @@ class CompareTest(unittest.TestCase):
         self.assertEqual(got["tm"]["status"], "diff")
         self.assertTrue(got["tm"]["first_diff"].startswith("cycles_per_group: hw 1.0 mame 3.67"))
 
+    def test_compare_dma_timing_within_the_players_spread(self):
+        # the player's DMA times vary by up to 12% between runs
+        spec = dict(self.TIMED, group=5)
+        suite = {"tests": [spec]}
+        hw = {"tests": {"tm": {"status": "ok", "values": self.stamps(500, 400),
+                               "derived": {"cycles_per_group": 1.0, "cycles_per_packet": 1.0}}}}
+        names = spec["values"]
+        near = self.stamps(510, 400)
+        got = mamebench.compare({"tm": {"status": "ok", "values": [near[n] for n in names]}}, hw, suite)
+        self.assertEqual(got["tm"]["status"], "ok")
+        far = self.stamps(520, 400)
+        got = mamebench.compare({"tm": {"status": "ok", "values": [far[n] for n in names]}}, hw, suite)
+        self.assertEqual(got["tm"]["status"], "diff")
+
+    def test_compare_dma_ticks_per_transfer(self):
+        spec = {"name": "dt", "kind": "functional", "group": 5, "entry": "_dt",
+                "values": ["active_ticks", "repeats", "window_ticks"]}
+        suite = {"tests": [spec]}
+        hw = {"tests": {"dt": {"status": "ok", "derived": {},
+                               "values": {"active_ticks": 800, "repeats": 8, "window_ticks": 304}}}}
+        got = mamebench.compare({"dt": {"status": "ok", "values": [850, 8, 304]}}, hw, suite)
+        self.assertEqual(got["dt"], {"status": "ok", "matched": 3, "total": 3, "first_diff": None})
+        got = mamebench.compare({"dt": {"status": "ok", "values": [1000, 8, 304]}}, hw, suite)
+        self.assertEqual(got["dt"]["first_diff"], "ticks_per_transfer: hw 100.0 mame 125.0")
+
     def test_compare_timing_without_stamps(self):
         suite = {"tests": [self.TIMED]}
         hw = {"tests": {"tm": {"status": "ok", "values": self.stamps(500, 400),
