@@ -235,3 +235,21 @@ ticks, 35 by interrupt).
 The data cache's way pointer read at the end of `store_policy` depends on
 where earlier tests left it, which that test does not record, so it is
 counted as carried.
+
+## Seventh full run: DMA timing
+
+Against `nuon-dev` at `946f437001`. A DMA transfer now takes time: a
+fixed cost and a cost per long by bus and direction, fitted to the
+dmatick tests, then the bus busy a little longer (13 ticks and a part of a
+tick per long), fitted to T5's back-to-back transfers. The Main Bus is
+shared by all MPEs; each MPE's Other Bus transfers wait only for its own.
+
+The player's DMA times vary between runs by up to 11.5%, so the bench
+compares T5 within 12% (other timing stays at 2%), and dmatick tests by
+ticks per transfer.
+
+Against run 12: 814 of 850 match (T5 23 of 25, from none). Against run
+15 (probe 1.13, 916 tests): 852 match. What differs there: dmatick
+lengths where the player jumped (12 of 46), and the cache-miss sweeps,
+which differ from MAME's fixed fill costs by up to 5% either way in both
+runs, as much as the two runs differ from each other.
