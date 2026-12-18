@@ -45,21 +45,21 @@ def _tolerance(spec):
     return DMA_TOLERANCE if spec.get("group") == 5 else TIMING_TOLERANCE
 
 
-def _dma_ticks_diff(spec, hw, values):
+def _dma_ticks_diff(spec, hw, values, who="mame"):
     """None when the ticks per transfer agree, else a description."""
     names = spec["values"]
     mine = dict(zip(names, values))
     a = hw["values"][DMA_TICKS] / max(hw["values"]["repeats"], 1)
     b = (mine.get(DMA_TICKS) or 0) / max(mine.get("repeats") or 0, 1)
     if abs(a - b) > _tolerance(spec) * max(abs(a), 1e-9):
-        return f"ticks_per_transfer: hw {a} mame {b}"
+        return f"ticks_per_transfer: hw {a} {who} {b}"
     return None
 
 
-def _timing_diff(spec, hw, values):
+def _timing_diff(spec, hw, values, who="mame"):
     """None when the derived figures agree within the tolerance, a
-    description of the first that does not, or False when MAME's stamps give
-    no figures (no clock to read)."""
+    description of the first that does not, or False when the emulator's
+    stamps give no figures (no clock to read)."""
     mine = results._derive(spec, dict(zip(spec["values"], values)))
     theirs = hw.get("derived", {})
     figures = [f for f in TIMING_FIGURES if theirs.get(f) is not None]
@@ -68,7 +68,7 @@ def _timing_diff(spec, hw, values):
     for f in figures:
         a, b = theirs.get(f), mine.get(f)
         if a is None or b is None or abs(a - b) > _tolerance(spec) * max(abs(a), 1e-9):
-            return f"{f}: hw {a} mame {b}"
+            return f"{f}: hw {a} {who} {b}"
     return None
 
 SHT_PROGBITS = 1
@@ -238,10 +238,11 @@ def _expected(hw_test, spec):
     return names, [hw_test["values"].get(n) for n in names]
 
 
-def compare(bench, hw_results, suite):
+def compare(bench, hw_results, suite, who="mame"):
     """Per test: status 'ok' (all values match), 'diff', 'status' (one ran
     to the end and the other did not), 'timing' (it only has timing values,
-    and MAME gave no stamps to compare), or 'missing' (not run in MAME).
+    and the emulator gave no stamps to compare), or 'missing' (not run
+    there); who names the emulator in the descriptions.
     A timing test's stamps count as one value: its derived figures, which
     must be within TIMING_TOLERANCE of the player's (DMA_TOLERANCE for
     DMA); so does a dmatick test's active time, per transfer."""
@@ -258,7 +259,7 @@ def compare(bench, hw_results, suite):
             continue
         if got["status"] != hw["status"]:
             out[name] = {"status": "status", "matched": 0, "total": len(names),
-                         "first_diff": f"status: hw {hw['status']} mame {got['status']}"}
+                         "first_diff": f"status: hw {hw['status']} {who} {got['status']}"}
             continue
         matched, total, first = 0, 0, None
         for i, (n, w) in enumerate(zip(names, want)):
@@ -269,9 +270,9 @@ def compare(bench, hw_results, suite):
             if g == w:
                 matched += 1
             elif first is None:
-                first = f"{n}: hw {w} mame {g}"
+                first = f"{n}: hw {w} {who} {g}"
         if hw["status"] == "ok" and spec.get("kind") == "timing":
-            timing = _timing_diff(spec, hw, got["values"])
+            timing = _timing_diff(spec, hw, got["values"], who)
             if timing is not False:
                 total += 1
                 if timing is None:
@@ -280,7 +281,7 @@ def compare(bench, hw_results, suite):
                     first = timing
         if hw["status"] == "ok" and DMA_TICKS in names:
             total += 1
-            ticks = _dma_ticks_diff(spec, hw, got["values"])
+            ticks = _dma_ticks_diff(spec, hw, got["values"], who)
             if ticks is None:
                 matched += 1
             elif first is None:

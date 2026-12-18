@@ -253,3 +253,37 @@ Against run 12: 814 of 850 match (T5 23 of 25, from none). Against run
 lengths where the player jumped (12 of 46), and the cache-miss sweeps,
 which differ from MAME's fixed fill costs by up to 5% either way in both
 runs, as much as the two runs differ from each other.
+
+## MAME and Nuance against the player
+
+`emu-compare` puts a bench run next to a run of the probe disc in Nuance,
+each compared with the same run on the player, test by test:
+
+```bash
+make -C probe B=../build/nuance NUANCE=1     # the disc for Nuance
+python3 -m nuonprobe emu-compare --mame-bench results/mame-bench
+```
+
+Without `--nuance FILE` it runs the disc in Nuance first (about two
+minutes) and keeps those results in `OUT/nuance/`. `OUT/report.md`
+(default `results/emu-compare/`) has a table of the status pairs, every
+test MAME does not get right with what Nuance gives for it, and every test
+only Nuance gets wrong; `OUT/three-way.json` has every test.
+
+First run, 18 December 2026 (probe 1.13, `nuon-dev` at `0f2f1088e5`,
+Nuance `port-testing`), against run 12:
+
+| Tests | MAME | Nuance |
+|---:|---|---|
+| 323 | ok | ok |
+| 323 | ok | timing (Nuance gives no clock stamps) |
+| 75 | ok | ended differently (a fault or not) |
+| 48 | ok | different values |
+| 46 | ok | not in Nuance's run |
+| 19 | different values | different values |
+| 15 | different values | timing |
+| 1 | timing | timing |
+
+No test that Nuance gets right is wrong in MAME. Of the 19 both get
+wrong, four fail the same way: `mpectl` on MPEs 1 and 2 (`8002` where the
+player reads `8882`), and the low control registers of MPEs 0 and 1.

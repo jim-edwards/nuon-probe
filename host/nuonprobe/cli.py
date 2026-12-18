@@ -1,11 +1,12 @@
 # Copyright (c) 2026 Jim Edwards. BSD-3-Clause, see LICENSE.
-"""python3 -m nuonprobe capture | link-run | decode | compare | mame-bench
+"""python3 -m nuonprobe capture | link-run | decode | compare | mame-bench | emu-compare
 
 capture   record S/PDIF and component video from the player into a run dir
 link-run  run the link build on a player through the debugger, then decode
 decode    turn a run dir's captures into results.json and dumps/
 compare   list the tests whose results differ between two runs
 mame-bench  run the link build's MPE tests in MAME and compare them with a run
+emu-compare  compare MAME (a mame-bench run) and Nuance (the disc) with a run, test by test
 """
 
 import argparse
@@ -18,7 +19,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from . import linkrun, mamebench, results
+from . import emucompare, linkrun, mamebench, nuance, results
 from .frames import CHANNEL_TEST, RESULT, FrameDecoder, channel_pattern
 from .pcm import check_channel, iter_words, swap_words
 from .video import decode_frames_from_video, pages_to_words
@@ -197,6 +198,15 @@ def main(argv=None):
                     help="emulated time a test may take, at most")
     mb.add_argument("--seconds", type=int, default=1200, help="wall-clock limit for MAME")
     mb.add_argument("--log", action="store_true", help="pass -log to MAME (error.log)")
+    ec = sub.add_parser("emu-compare", help="compare MAME and Nuance with a run, test by test")
+    ec.add_argument("--mame-bench", type=Path, default=ROOT / "results" / "mame-bench",
+                    help="a mame-bench output directory")
+    ec.add_argument("--nuance", type=Path,
+                    help="a Nuance run's results.json (default: run the disc in Nuance)")
+    ec.add_argument("--hw", type=Path,
+                    default=ROOT / "docs" / "results" / "2026-12-15-n501-run12.json")
+    ec.add_argument("--suite", type=Path, default=ROOT / "build" / "link" / "suite.json")
+    ec.add_argument("--out", type=Path, default=ROOT / "results" / "emu-compare")
     args = p.parse_args(argv)
 
     if args.cmd == "capture":
@@ -226,6 +236,17 @@ def main(argv=None):
             if r["status"] != "ok":
                 print(f"{name}: {r['status']} {r['matched']}/{r['total']} {r['first_diff'] or ''}")
         print("\n".join(lines))
+    elif args.cmd == "emu-compare":
+        if args.nuance:
+            nres = json.loads(args.nuance.read_text())
+        else:
+            nres = nuance.full_run()
+            results.save(nres, args.out / "nuance")
+        rows, counts = emucompare.run(args.mame_bench / "compare.json", nres, args.hw,
+                                      args.suite, args.out)
+        for (m, n), k in sorted(counts.items(), key=lambda x: -x[1]):
+            print(f"{k:5} mame {m:8} nuance {n}")
+        print(f"report: {args.out / 'report.md'}")
     return 0
 
 
