@@ -271,7 +271,8 @@ test MAME does not get right with what Nuance gives for it, and every test
 only Nuance gets wrong; `OUT/three-way.json` has every test.
 
 First run, 18 December 2026 (probe 1.13, `nuon-dev` at `0f2f1088e5`,
-Nuance `port-testing`), against run 12:
+Nuance's libretro core built from `port-testing` on 1 December), against
+run 12:
 
 | Tests | MAME | Nuance |
 |---:|---|---|
