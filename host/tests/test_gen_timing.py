@@ -214,8 +214,8 @@ class MissGapTest(unittest.TestCase):
         self.assertEqual(sorted(tests), sorted(f"missgap_{k}_mpe0" for k in MISSGAP_KINDS))
         t = tests["missgap_w4_mpe0"]
         self.assertEqual((t["mpe"], t["params"]), (0, {"second": "w4"}))
-        self.assertEqual(len(t["values"]), 4 * len(MISSGAP_GAPS))
-        self.assertEqual(t["values"][:2], ["g0_r0", "g1_r0"])
+        self.assertEqual(len(t["values"]), 2 * 4 * len(MISSGAP_GAPS))
+        self.assertEqual(t["values"][:3], ["g0_r0", "at0_r0", "g1_r0"])
 
     def test_dirty_empties_the_set_with_stores(self):
         asm, _ = self.tests()

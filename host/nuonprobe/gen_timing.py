@@ -515,7 +515,8 @@ def _trace_test(pattern):
 # "dirty", whose set is emptied by stores, so X's fill writes one of
 # those lines back first. A step at each
 # gap, four times over, each on new lines, so a step held up by something
-# else on the bus can be told from the rest. The ticks go to data RAM past
+# else on the bus can be told from the rest; with each step's ticks, where
+# in the line it started. The values go to data RAM past
 # the cache's three ways and are copied to RESULTS at the end.
 MISSGAP_GAPS = (0, 1, 2, 4, 8, 16, 32)
 MISSGAP_REPS = 4
@@ -526,7 +527,8 @@ MISSGAP_VALS = 0x20101A00
 
 
 def missgap_value_names():
-    return [f"g{g}_r{r}" for r in range(MISSGAP_REPS) for g in MISSGAP_GAPS]
+    return [f"{v}{g}_r{r}" for r in range(MISSGAP_REPS) for g in MISSGAP_GAPS
+            for v in ("g", "at")]
 
 
 def _missgap_test(index, kind):
@@ -575,7 +577,8 @@ def _missgap_test(index, kind):
             asm.comm_read(COMM_VDG, VID_HCNT, "r10")
             pos = asm.label("pos")
             for line in ("sub r13,r10", f"bra ge,{pos},nop", "add #3432,r10", f"{pos}:",
-                         "st_s r10,(r16)", "add #4,r16", "add #$40,r19"):
+                         "st_s r10,(r16)", "add #4,r16", "st_s r13,(r16)", "add #4,r16",
+                         "add #$40,r19"):
                 asm(line)
         asm("sub #1,r17")
         asm(f"bra ne,{rep},nop")
