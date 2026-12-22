@@ -53,6 +53,11 @@ Two kinds of values are left out of the comparison:
   derives from them, cycles per packet group and per packet, which must be
   within 2% of the player's. A test with no other values whose stamps give
   no figures (no clock answered) shows as `timing`.
+- **Cache traces**: a `trace_*` test's values are video counter stamps
+  around each load. It is compared by which loads missed (exactly), the
+  median hit and the quickest miss (within 2%). Something else on the
+  player's bus holds some misses up by up to 20 ticks, differently from
+  run to run, so the slower misses are not compared.
 - **Carried values**: `cc_at_start`, the `start_*` cache tags and the
   fourth element after `ld_p` (`ld_p<n>_3`, which `ld_p` leaves alone) and
   `iram_before` (what instruction RAM held) hold

@@ -31,7 +31,8 @@ CARRIED = re.compile(r"^(cc_at_start|start_.*|ld_p\d+_3|iram_before|dcachectl)$"
 TIMING = re.compile(r"^(body|over)_|(^|_)(vcnt2?|hcnt|timerpre|timer[0-2])$")
 # What timing tests are compared by instead: the figures results.py derives
 # from the stamps, which take out the stamps' own cost and the start time.
-TIMING_FIGURES = ("cycles_per_group", "cycles_per_packet", "read_cost_vdg_ticks", "loop_vdg_ticks")
+TIMING_FIGURES = ("cycles_per_group", "cycles_per_packet", "read_cost_vdg_ticks", "loop_vdg_ticks",
+                  "trace_hit_ticks", "trace_miss_ticks")
 TIMING_TOLERANCE = 0.02
 # DMA times on the player vary more between runs: up to 11.5% between runs
 # 12 and 15 for the same T5 test, so T5 is compared within 12%.
@@ -56,12 +57,20 @@ def _dma_ticks_diff(spec, hw, values, who="mame"):
     return None
 
 
+def _is_trace(spec):
+    """A cache trace test: its values are stamps, compared by which loads
+    missed and how long a hit and a miss took."""
+    return spec.get("entry", "").startswith("_t4_trace_")
+
+
 def _timing_diff(spec, hw, values, who="mame"):
     """None when the derived figures agree within the tolerance, a
     description of the first that does not, or False when the emulator's
     stamps give no figures (no clock to read)."""
     mine = results._derive(spec, dict(zip(spec["values"], values)))
-    theirs = hw.get("derived", {})
+    theirs = hw.get("derived") or results._derive(spec, hw["values"])
+    if theirs.get("trace_misses") != mine.get("trace_misses"):
+        return f"trace_misses: hw {theirs.get('trace_misses')} {who} {mine.get('trace_misses')}"
     figures = [f for f in TIMING_FIGURES if theirs.get(f) is not None]
     if not figures or any(mine.get(f) is None for f in figures):
         return False
@@ -263,7 +272,7 @@ def compare(bench, hw_results, suite, who="mame"):
             continue
         matched, total, first = 0, 0, None
         for i, (n, w) in enumerate(zip(names, want)):
-            if CARRIED.match(n) or TIMING.search(n) or n == DMA_TICKS:
+            if CARRIED.match(n) or TIMING.search(n) or n == DMA_TICKS or _is_trace(spec):
                 continue
             total += 1
             g = got["values"][i] if i < len(got["values"]) else None
@@ -271,7 +280,7 @@ def compare(bench, hw_results, suite, who="mame"):
                 matched += 1
             elif first is None:
                 first = f"{n}: hw {w} {who} {g}"
-        if hw["status"] == "ok" and spec.get("kind") == "timing":
+        if hw["status"] == "ok" and (spec.get("kind") == "timing" or _is_trace(spec)):
             timing = _timing_diff(spec, hw, got["values"], who)
             if timing is not False:
                 total += 1

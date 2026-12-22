@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from nuonprobe.gen_timing import generate_forms, load_forms
-from nuonprobe.results import derive_cache, derive_dma_rate
+from nuonprobe.results import derive_cache, derive_dma_rate, derive_trace
 
 SWEEP = """
 [[sweep]]
@@ -91,3 +91,20 @@ class LoopBudgetTest(unittest.TestCase):
                        'read = true\nlongs = 64\nbase = 0x40400000\n'
         loops = {f.name: f.loops for f in load(text)}
         self.assertEqual((loops["m4"], loops["m64"], loops["o255"]), (256, 64, 16))
+
+
+class TraceTest(unittest.TestCase):
+    def test_misses_and_their_ticks(self):
+        # A B A, twice: B misses each time; the counter wraps at 3432
+        stamps = [3300, 3349, 12, 61, 110, 205, 254]
+        names = ["pass0_0A", "pass0_1B", "pass0_2A", "pass1_0A", "pass1_1B", "pass1_2A", "end"]
+        d = derive_trace(dict(zip(names, stamps)), "ABA")
+        self.assertEqual(d["trace_misses"], "hmhhmh")
+        self.assertEqual((d["trace_hit_ticks"], d["trace_miss_ticks"]), (49, 95))
+
+    def test_quickest_miss(self):
+        names = ["pass0_0A", "pass0_1B", "pass1_0A", "pass1_1B", "end"]
+        d = derive_trace(dict(zip(names, [0, 95, 144, 253, 302])), "AB")
+        self.assertEqual(d["trace_misses"], "mhmh")
+        self.assertEqual((d["trace_hit_ticks"], d["trace_miss_ticks"]), (49, 95))
+

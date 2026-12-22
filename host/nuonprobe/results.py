@@ -99,6 +99,8 @@ def _derive(test, values):
     if test.get("entry") == "_t_timebase":
         return derive_t1(values)
     params = test.get("params", {})
+    if test.get("entry", "").startswith("_t4_trace_"):
+        return derive_trace(values, params["pattern"])
     if test.get("kind") == "timing" and "repeat" in params:
         d = derive_timing(values, params["repeat"], params["loops"], params["packets"])
         if "longs" in params and d["cycles_per_group"]:
@@ -169,6 +171,29 @@ def derive_timing(values, repeat, loops, packets):
         us = (t[0] - t[1]) - (t[2] - t[3])
         out["cycles_per_group_timer"] = round(us * 54 / groups, 2)
     return out
+
+
+# A trace step longer than this missed the cache: a hit is about 49 ticks
+# (mostly the counter's read), a miss about 95.
+TRACE_MISS_TICKS = 70
+
+
+def derive_trace(values, pattern, hlen=NTSC_HLEN):
+    """Which loads of a cache trace test missed ('h' or 'm', both passes),
+    the median ticks of a hit step and the quickest miss step: something
+    else on the bus holds some misses up, by up to 20 ticks on the player.
+    The stamps are hcnt alone, each step well under a line."""
+    names = [f"pass{p}_{i}{line}" for p in range(2) for i, line in enumerate(pattern)] + ["end"]
+    stamps = [values[n] for n in names]
+    if NO_REPLY in stamps:
+        return {}
+    steps = [(b - a) % hlen for a, b in zip(stamps, stamps[1:])]
+    kinds = "".join("m" if s > TRACE_MISS_TICKS else "h" for s in steps)
+    hits = sorted(s for s, k in zip(steps, kinds) if k == "h")
+    misses = [s for s, k in zip(steps, kinds) if k == "m"]
+    return {"trace_misses": kinds,
+            "trace_hit_ticks": hits[len(hits) // 2] if hits else None,
+            "trace_miss_ticks": min(misses) if misses else None}
 
 
 def derive_dma_rate(cycles_per_dma, longs):

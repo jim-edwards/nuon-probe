@@ -507,6 +507,87 @@ def _trace_test(pattern):
     return body
 
 
+# Disc 1.14: what a miss leaves behind. Each step loads a fresh line X
+# (its set emptied first by three other lines), then after a gap of nops
+# makes a second access, Y, and the video line counter is read before X
+# and after Y. Y is a word of X's line, a line already cached in another
+# set, or a fresh line in another set; "alone" has no Y, and nor has
+# "dirty", whose set is emptied by stores, so X's fill writes one of
+# those lines back first. A step at each
+# gap, four times over, each on new lines, so a step held up by something
+# else on the bus can be told from the rest. The ticks go to data RAM past
+# the cache's three ways and are copied to RESULTS at the end.
+MISSGAP_GAPS = (0, 1, 2, 4, 8, 16, 32)
+MISSGAP_REPS = 4
+MISSGAP_KINDS = {"alone": None, "w0": 0, "w1": 4, "w2": 8, "w4": 16, "w7": 28,
+                 "hit": "hit", "miss": "miss", "dirty": "dirty"}
+MISSGAP_BASE = 0x40410000
+MISSGAP_VALS = 0x20101A00
+
+
+def missgap_value_names():
+    return [f"g{g}_r{r}" for r in range(MISSGAP_REPS) for g in MISSGAP_GAPS]
+
+
+def _missgap_test(index, kind):
+    y = MISSGAP_KINDS[kind]
+    # each kind's own lines, so none is cached from the kind before
+    base = MISSGAP_BASE + index * 0x1000
+
+    def evict(asm, reg, store=False):
+        # three lines of the same set, a way size apart and far off
+        for k in (1, 2, 3):
+            asm(f"mv_s #${k * 0x20000:X},r14")
+            asm(f"add {reg},r14")
+            asm("st_s r21,(r14)" if store else "ld_s (r14),r21")
+            asm("nop")
+
+    def body(asm):
+        asm(f"mv_s #${base:08X},r19")
+        asm(f"mv_s #${MISSGAP_VALS:08X},r16")
+        asm(f"mv_s #{MISSGAP_REPS},r17")
+        rep = asm.label("rep")
+        asm(f"{rep}:")
+        for g in MISSGAP_GAPS:
+            # X, and the other line (in the next set) for hit and miss
+            asm("copy r19,r20")
+            if isinstance(y, int):
+                asm(f"add #{y},r20")
+            elif y in ("hit", "miss"):
+                asm("add #$20,r20")
+            evict(asm, "r19", y == "dirty")
+            if y == "miss":
+                evict(asm, "r20")
+            elif y == "hit":
+                asm("ld_s (r20),r22")
+                asm("nop")
+            # a store miss's fill goes on after the store: let it land
+            wait = asm.label("wait")
+            for line in ("mv_s #64,r14", f"{wait}:", "sub #1,r14", f"bra ne,{wait},nop"):
+                asm(line)
+            asm.comm_read(COMM_VDG, VID_HCNT, "r13")
+            asm("ld_s (r19),r21")
+            for _ in range(g):
+                asm("nop")
+            if y not in (None, "dirty"):
+                asm("ld_s (r20),r22")
+            asm("nop")
+            asm.comm_read(COMM_VDG, VID_HCNT, "r10")
+            pos = asm.label("pos")
+            for line in ("sub r13,r10", f"bra ge,{pos},nop", "add #3432,r10", f"{pos}:",
+                         "st_s r10,(r16)", "add #4,r16", "add #$40,r19"):
+                asm(line)
+        asm("sub #1,r17")
+        asm(f"bra ne,{rep},nop")
+        copy = asm.label("copy")
+        n = len(missgap_value_names())
+        for line in (f"mv_s #${MISSGAP_VALS:08X},r15", "mv_s #RESULTS,r1", f"mv_s #{n},r14",
+                     f"{copy}:", "ld_s (r15),r13", "nop", "st_s r13,(r1)", "add #4,r15",
+                     "add #4,r1", "sub #1,r14", f"bra ne,{copy},nop"):
+            asm(line)
+    return body
+
+
 def _ways_forms():
     """Loads from n lines one way-size (2 KB) apart, round and round: they
     all fall in one set of MPE 0's three-way data cache."""
@@ -833,13 +914,20 @@ def generate_t4_extra():
                             "mpe": 0, "entry": entry, "kind": "functional", "risk": 4,
                             "values": trace_value_names(pattern),
                             "params": {"pattern": pattern}})
+    missgap_tests = []
+    for i, kind in enumerate(MISSGAP_KINDS):
+        entry = f"_t4_missgap_{kind}"
+        asm += test_block(entry, _missgap_test(i, kind))
+        missgap_tests.append({"id": 0x440 + i, "name": f"missgap_{kind}_mpe0", "group": 4,
+                              "mpe": 0, "entry": entry, "kind": "functional", "risk": 4,
+                              "values": missgap_value_names(), "params": {"second": kind}})
     tests = [{"id": 0x400, "name": "store_policy_mpe0", "group": 4, "mpe": 0,
               "entry": "_t4_store_policy", "kind": "functional", "risk": 4,
               "values": POLICY_VALUES},
              {"id": 0x410, "name": "icache_mpe0", "group": 4, "mpe": 0,
               "entry": "_t4_icache", "kind": "functional", "risk": 4,
               "values": icache_value_names()},
-             *trace_tests, *dctag_tests, *window_tests, *mirror_tests,
+             *trace_tests, *missgap_tests, *dctag_tests, *window_tests, *mirror_tests,
              # after every other T4 test
              {"id": 0x7FF0, "name": "evict_mpe0", "group": 4, "mpe": 0,
               "entry": "_t4_evict", "kind": "functional", "risk": 4, "values": []}]

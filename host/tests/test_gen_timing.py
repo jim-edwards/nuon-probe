@@ -5,8 +5,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from nuonprobe.gen_timing import (DMA_TICK_SAMPLE, TIMING_VALUES, generate_forms,
-                                  generate_t5_extra, load_forms, row_forms)
+from nuonprobe.gen_timing import (DMA_TICK_SAMPLE, MISSGAP_GAPS, MISSGAP_KINDS, TIMING_VALUES,
+                                  generate_forms, generate_t4_extra, generate_t5_extra,
+                                  load_forms, row_forms)
 from nuonprobe.results import derive_timing
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -201,6 +202,35 @@ class RowFormsTest(unittest.TestCase):
         self.assertEqual(f.packets, ["ld_s ({m}),{b}", "add #$10000,{m}"])
         self.assertEqual((f.repeat, f.mpes, f.base), (4, (0,), 0x40400000))
         self.assertEqual(forms["rowmiss_system_64k"].base, 0x80400000)
+
+
+class MissGapTest(unittest.TestCase):
+    def tests(self):
+        asm, tests = generate_t4_extra()
+        return asm, {t["name"]: t for t in tests if t["name"].startswith("missgap_")}
+
+    def test_one_test_per_second_access(self):
+        _, tests = self.tests()
+        self.assertEqual(sorted(tests), sorted(f"missgap_{k}_mpe0" for k in MISSGAP_KINDS))
+        t = tests["missgap_w4_mpe0"]
+        self.assertEqual((t["mpe"], t["params"]), (0, {"second": "w4"}))
+        self.assertEqual(len(t["values"]), 4 * len(MISSGAP_GAPS))
+        self.assertEqual(t["values"][:2], ["g0_r0", "g1_r0"])
+
+    def test_dirty_empties_the_set_with_stores(self):
+        asm, _ = self.tests()
+        block = lambda k: asm.split(f"_t4_missgap_{k}:")[1].split(f"_t4_missgap_{k}_end:")[0]
+        self.assertIn("st_s r21,(r14)", block("dirty"))
+        self.assertNotIn("st_s r21,(r14)", block("alone"))
+        # no second load after the gap
+        self.assertNotIn("ld_s (r20),r22", block("dirty"))
+        self.assertIn("ld_s (r20),r22", block("hit"))
+
+    @unittest.skipUnless(LLAMA.exists(), "VM Labs SDK not found")
+    def test_missgap_source_assembles(self):
+        asm, _ = generate_t4_extra()
+        proc = assemble('\t.include "test.i"\n\t.include "timing.i"\n\t.text\n' + asm)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
 
 class BlobSizeTest(unittest.TestCase):
