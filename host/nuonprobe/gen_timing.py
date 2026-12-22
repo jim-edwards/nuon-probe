@@ -983,6 +983,67 @@ def _dma_tick_test(bus, read, longs):
     return body
 
 
+# pixel DMA timed as dmatick times linear: (name, pixel type, xlen, ylen,
+# vertical, direct) into a 64-wide map in the runner's pixel buffer
+PIX_TICK_TESTS = (
+    [(f"t4_{n}", 4, n, 1, False, False) for n in (1, 2, 4, 8, 16, 32, 64)]
+    + [("t4_8x8", 4, 8, 8, False, False), ("t4_v1x8", 4, 1, 8, True, False),
+       ("t4_v8x8", 4, 8, 8, True, False)]
+    + [(f"t2_{n}", 2, n, 1, False, False) for n in (2, 8, 32, 64)]
+    + [("t2_8x8", 2, 8, 8, False, False), ("t2_16x8", 2, 16, 8, False, False)]
+    + [(f"t3_{n}", 3, n, 1, False, False) for n in (4, 16, 64)]
+    + [(f"t5_{n}", 5, n, 1, False, False) for n in (8, 32)]
+    + [(f"t6_{n}", 6, n, 1, False, False) for n in (8, 32)]
+    + [(f"t8_{n}", 8, n, 1, False, False) for n in (8, 32)]
+    + [("t4_direct_64", 4, 64, 1, False, True), ("t2_direct_64", 2, 64, 1, False, True)])
+PIX_TICK_BITS = {2: 16, 3: 8, 4: 32, 5: 32, 6: 64, 8: 32}
+
+
+def _pix_tick_test(ptype, xlen, ylen, vertical, direct, read):
+    flags = (8 << 16 | 3 << 14 | (DMA_READ if read else 0) | (1 << 27 if direct else 0)
+             | (1 << 8 if vertical else 0) | ptype << 4)
+    longs = (xlen * ylen * PIX_TICK_BITS[ptype] + 31) // 32
+    window = 128 + 8 * max(xlen * ylen, longs)
+    loops = (window + 15) // 16
+
+    def body(asm):
+        asm(f"mv_s #${DUMP_PARAMS + 8:08X},r1")
+        asm("ld_s (r1),r16")
+        asm("nop")
+        for line in (f"mv_s #${DMA_CMD:08X},r17", f"mv_s #${flags:08X},r13", "st_s r13,(r17)",
+                     f"mv_s #${DMA_CMD + 4:08X},r15", "st_s r16,(r15)",
+                     f"mv_s #${DMA_CMD + 8:08X},r15", f"mv_s #${xlen << 16:08X},r13",
+                     "st_s r13,(r15)",
+                     f"mv_s #${DMA_CMD + 12:08X},r15", f"mv_s #${ylen << 16:08X},r13",
+                     "st_s r13,(r15)",
+                     f"mv_s #${DMA_CMD + 16:08X},r15",
+                     f"mv_s #${0x12345678 if direct else DMA_INTERNAL:08X},r13",
+                     "st_s r13,(r15)", "mv_s #0,r20", f"mv_s #{DMA_TICK_REPEATS},r22"):
+            asm(line)
+        rep, idle, top = asm.label("rep"), asm.label("idle"), asm.label("tick")
+        asm(f"{rep}:")
+        _dma_wait(asm, "mdmactl")
+        for line in (f"{idle}:", "ld_s mdmactl,r13", "nop", "and #$F,r13", f"bra ne,{idle},nop",
+                     "mv_s #0,r12", "mv_s #0,r13", f"st_s #{loops},rc0", "st_s r17,mdmacptr",
+                     f"{top}:"):
+            asm(line)
+        for i in range(16):
+            extra = {12: "|dec rc0", 13: f"|bra c0ne,{top}"}.get(i, "")
+            _packet(asm, f"ld_s mdmactl,r13|and #$F,r13,r12|{DMA_TICK_SAMPLE}{extra}")
+        for line in ("sub #1,r22", f"bra ne,{rep},nop"):
+            asm(line)
+        _dma_wait(asm, "mdmactl")
+        asm("mv_s #RESULTS,r1")
+        asm("st_s r20,(r1)")
+        asm("add #4,r1")
+        asm(f"mv_s #{DMA_TICK_REPEATS},r13")
+        asm("st_s r13,(r1)")
+        asm("add #4,r1")
+        asm(f"mv_s #{loops * 16},r13")
+        asm("st_s r13,(r1)")
+    return body
+
+
 def generate_t5_extra():
     asm, tests = "", []
     for bus in ("main", "other"):
@@ -995,6 +1056,16 @@ def generate_t5_extra():
                               "mpe": 1, "entry": entry, "kind": "functional", "risk": 5,
                               "values": ["active_ticks", "repeats", "window_ticks"],
                               "params": {"bus": bus, "read": read, "longs": longs}})
+    for name, ptype, xlen, ylen, vertical, direct in PIX_TICK_TESTS:
+        for read in ((False,) if direct else (True, False)):
+            full = f"pixtick_{name}_{'read' if read else 'write'}"
+            entry = f"_t5_{full}"
+            asm += test_block(entry, _pix_tick_test(ptype, xlen, ylen, vertical, direct, read))
+            tests.append({"id": 0x100 + len(tests), "name": f"{full}_mpe1", "group": 5,
+                          "mpe": 1, "entry": entry, "kind": "functional", "risk": 5,
+                          "values": ["active_ticks", "repeats", "window_ticks"],
+                          "params": {"type": ptype, "xlen": xlen, "ylen": ylen,
+                                     "vertical": vertical, "direct": direct, "read": read}})
     return asm, tests
 
 
