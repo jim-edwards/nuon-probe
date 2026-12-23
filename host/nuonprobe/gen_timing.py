@@ -65,6 +65,19 @@ class Asm:
                      f"{end}:"):
             self(line)
 
+    def comm_write(self, target, reg, src):
+        """Write src to a Communication Bus device's register: the packet
+        {$80000000 | register, value}. A packet already waiting is dropped
+        first, as in comm_read."""
+        drain, send, tx = (self.label(s) for s in ("drain", "send", "tx"))
+        for line in (f"{drain}:", "ld_s commctl,r8", "nop", "btst #31,r8", f"bra eq,{send},nop",
+                     "ld_v commrecv,v1", f"bra {drain},nop",
+                     f"{send}:", f"st_s #${target | 1 << 13:04X},commctl",
+                     f"mv_s #${0x80000000 | reg:08X},r4", f"mv_s {src},r5", "mv_s #0,r6",
+                     "mv_s #0,r7", "st_v v1,commxmit",
+                     f"{tx}:", "ld_s commctl,r8", "nop", "btst #15,r8", f"bra ne,{tx},nop"):
+            self(line)
+
     def store(self, src, index):
         self(f"mv_s #RESULTS+{4 * index},r1")
         self(f"st_s {src},(r1)")
@@ -511,7 +524,8 @@ def _trace_test(pattern):
 # (its set emptied first by three other lines), then after a gap of nops
 # makes a second access, Y, and the video line counter is read before X
 # and after Y. Y is a word of X's line, a line already cached in another
-# set, or a fresh line in another set; "alone" has no Y, and nor has
+# set, or a fresh line in another set; "set" is a line of X's own set,
+# loaded after the set was emptied; "alone" has no Y, and nor has
 # "dirty", whose set is emptied by stores, so X's fill writes one of
 # those lines back first. A step at each
 # gap, four times over, each on new lines, so a step held up by something
@@ -521,9 +535,18 @@ def _trace_test(pattern):
 MISSGAP_GAPS = (0, 1, 2, 4, 8, 16, 32)
 MISSGAP_REPS = 4
 MISSGAP_KINDS = {"alone": None, "w0": 0, "w1": 4, "w2": 8, "w4": 16, "w7": 28,
-                 "hit": "hit", "miss": "miss", "dirty": "dirty"}
+                 "hit": "hit", "miss": "miss", "dirty": "dirty", "set": "set"}
 MISSGAP_BASE = 0x40410000
 MISSGAP_VALS = 0x20101A00
+# An MPE 0 load past Main Bus SDRAM's 8 MB leaves MPE 0 stuck until the
+# player is switched off (run 13), so these tests check their lines stay
+# below it.
+MAIN_SDRAM_END = 0x40800000
+
+
+def _in_sdram(last):
+    if last >= MAIN_SDRAM_END:
+        raise ValueError(f"a load at {last:08X} is past Main Bus SDRAM")
 
 
 def missgap_value_names():
@@ -535,6 +558,7 @@ def _missgap_test(index, kind):
     y = MISSGAP_KINDS[kind]
     # each kind's own lines, so none is cached from the kind before
     base = MISSGAP_BASE + index * 0x1000
+    _in_sdram(base + MISSGAP_REPS * len(MISSGAP_GAPS) * 0x40 + 0x60800)
 
     def evict(asm, reg, store=False):
         # three lines of the same set, a way size apart and far off
@@ -557,10 +581,12 @@ def _missgap_test(index, kind):
                 asm(f"add #{y},r20")
             elif y in ("hit", "miss"):
                 asm("add #$20,r20")
+            elif y == "set":
+                asm("add #$800,r20")
             evict(asm, "r19", y == "dirty")
             if y == "miss":
                 evict(asm, "r20")
-            elif y == "hit":
+            elif y in ("hit", "set"):
                 asm("ld_s (r20),r22")
                 asm("nop")
             # a store miss's fill goes on after the store: let it land
@@ -584,6 +610,175 @@ def _missgap_test(index, kind):
         asm(f"bra ne,{rep},nop")
         copy = asm.label("copy")
         n = len(missgap_value_names())
+        for line in (f"mv_s #${MISSGAP_VALS:08X},r15", "mv_s #RESULTS,r1", f"mv_s #{n},r14",
+                     f"{copy}:", "ld_s (r15),r13", "nop", "st_s r13,(r1)", "add #4,r15",
+                     "add #4,r1", "sub #1,r14", f"bra ne,{copy},nop"):
+            asm(line)
+    return body
+
+
+# Disc 1.14: is it the display's fetch that holds misses up? vidbus_off
+# turns the VDG's main channel, overlay and sub-picture off (vidCtrl bits
+# 7, 15 and 24) for the test, vidbus_on leaves them; both put vidCtrl back
+# as it was at the end. Each makes 24 misses, stamped as missgap's are
+# (alone, no gap), then times loops of loads: round eight lines of one set
+# (every load misses), along fresh lines at strides of 4, 8 and 16 bytes,
+# and replace_ABCAD's pattern.
+VIDBUS_STEPS = 24
+VIDBUS_LOOP = 64
+VIDBUS_LOOPS = ("ways8", "s4", "s8", "s16", "ABCAD")
+VID_CTRL = 0x0000
+VIDBUS_OFF_MASK = (1 << 7) | (1 << 15) | (1 << 24)
+
+
+def vidbus_value_names():
+    return (["vidctrl"] + [f"{v}{i}" for i in range(VIDBUS_STEPS) for v in ("t", "at")]
+            + [f"loop_{name}" for name in VIDBUS_LOOPS])
+
+
+def _vidbus_test(index, off):
+    base = MISSGAP_BASE + 0x10000 + index * 0x2000
+    # the loops' lines, well away from the steps' and the other test's
+    lines = 0x40600000 + index * 0x8000
+    _in_sdram(base + VIDBUS_STEPS * 0x40 + 0x60000)
+    _in_sdram(lines + 0x7000)
+
+    def body(asm):
+        asm.comm_read(COMM_VDG, VID_CTRL, "r23")
+        asm(f"mv_s #${MISSGAP_VALS:08X},r16")
+        asm("st_s r23,(r16)")
+        asm("add #4,r16")
+        if off:
+            asm(f"mv_s #${~VIDBUS_OFF_MASK & 0xFFFFFFFF:08X},r24")
+            asm("and r23,r24")
+            asm.comm_write(COMM_VDG, VID_CTRL, "r24")
+            # a couple of lines for the fetch to stop
+            wait = asm.label("off")
+            for line in ("mv_s #4000,r14", f"{wait}:", "sub #1,r14", f"bra ne,{wait},nop"):
+                asm(line)
+        asm(f"mv_s #${base:08X},r19")
+        asm(f"mv_s #{VIDBUS_STEPS},r17")
+        step = asm.label("step")
+        asm(f"{step}:")
+        for k in (1, 2, 3):
+            for line in (f"mv_s #${k * 0x20000:X},r14", "add r19,r14", "ld_s (r14),r21", "nop"):
+                asm(line)
+        asm.comm_read(COMM_VDG, VID_HCNT, "r13")
+        asm("ld_s (r19),r21")
+        asm("nop")
+        asm.comm_read(COMM_VDG, VID_HCNT, "r10")
+        pos = asm.label("pos")
+        for line in ("sub r13,r10", f"bra ge,{pos},nop", "add #3432,r10", f"{pos}:",
+                     "st_s r10,(r16)", "add #4,r16", "st_s r13,(r16)", "add #4,r16",
+                     "add #$40,r19", "sub #1,r17", f"bra ne,{step},nop"):
+            asm(line)
+        def timed(name, setup, body, count):
+            for line in setup:
+                asm(line)
+            asm.comm_read(COMM_VDG, VID_HCNT, "r13")
+            asm(f"mv_s #{count},r17")
+            loop = asm.label(name)
+            asm(f"{loop}:")
+            for line in body:
+                asm(line)
+            asm("sub #1,r17")
+            asm(f"bra ne,{loop},nop")
+            asm.comm_read(COMM_VDG, VID_HCNT, "r10")
+            pos = asm.label("pos")
+            for line in ("sub r13,r10", f"bra ge,{pos},nop", "add #3432,r10", f"{pos}:",
+                         "st_s r10,(r16)", "add #4,r16"):
+                asm(line)
+
+        # 64 misses in a row: eight lines of one set, round and round
+        timed("ways8", (f"mv_s #${lines:08X},r19", "copy r19,r18"),
+              ["ld_s (r19),r21", "add #$800,r19"] * 8 + ["mv_s r18,r19"], VIDBUS_LOOP // 8)
+        # 64 loads along fresh lines, 16 to a loop as the sweeps' are
+        for stride in (4, 8, 16):
+            timed(f"s{stride}", (f"mv_s #${lines + 0x4000 + stride * 0x100:08X},r19",),
+                  ["ld_s (r19),r21", f"add #{stride},r19"] * 16, 4)
+        # replace_ABCAD, 16 times: lines 2 KB apart in one set
+        timed("ABCAD", (f"mv_s #${lines + 0x5000:08X},r19", "copy r19,r18"),
+              ["ld_s (r19),r21", "add #2048,r19", "ld_s (r19),r21", "add #2048,r19",
+               "ld_s (r19),r21", "sub #4096,r19", "ld_s (r19),r21", "add #6144,r19",
+               "ld_s (r19),r21", "nop", "mv_s r18,r19"], 16)
+        if off:
+            asm.comm_write(COMM_VDG, VID_CTRL, "r23")
+        copy = asm.label("copy")
+        n = len(vidbus_value_names())
+        for line in (f"mv_s #${MISSGAP_VALS:08X},r15", "mv_s #RESULTS,r1", f"mv_s #{n},r14",
+                     f"{copy}:", "ld_s (r15),r13", "nop", "st_s r13,(r1)", "add #4,r15",
+                     "add #4,r1", "sub #1,r14", f"bra ne,{copy},nop"):
+            asm(line)
+    return body
+
+
+# Disc 1.14: SDRAM rows. With the display off (as vidbus_off), MPE 0 loads
+# fresh lines in a row at a stride from 32 bytes to 4 KB, 32 misses each:
+# a miss in the row the last one opened is quicker. Then two streams far
+# apart in turn (P, Q, P+32, Q+32, ...): if each bank keeps a row open,
+# streams in different banks stay quick. b2b_near and b2b_far load two
+# fresh lines in packets one after the other, the next line or one 1 MB
+# on, against stride_32's packet between.
+SDROW_STRIDES = (32, 64, 128, 256, 512, 1024, 2048, 4096)
+SDROW_APART = (0x800, 0x1000, 0x2000, 0x4000, 0x8000, 0x10000, 0x40000, 0x100000)
+SDROW_MISSES = 32
+
+
+def sdrow_value_names(part):
+    if part == "stride":
+        return ["vidctrl"] + [f"stride_{d}" for d in SDROW_STRIDES] + ["b2b_near", "b2b_far"]
+    return ["vidctrl"] + [f"apart_{d:x}" for d in SDROW_APART]
+
+
+def _sdrow_test(part):
+    def body(asm):
+        asm.comm_read(COMM_VDG, VID_CTRL, "r23")
+        asm(f"mv_s #${MISSGAP_VALS:08X},r16")
+        asm("st_s r23,(r16)")
+        asm("add #4,r16")
+        asm(f"mv_s #${~VIDBUS_OFF_MASK & 0xFFFFFFFF:08X},r24")
+        asm("and r23,r24")
+        asm.comm_write(COMM_VDG, VID_CTRL, "r24")
+        wait = asm.label("off")
+        for line in ("mv_s #4000,r14", f"{wait}:", "sub #1,r14", f"bra ne,{wait},nop"):
+            asm(line)
+
+        def timed(name, start, body):
+            for line in start:
+                asm(line)
+            asm.comm_read(COMM_VDG, VID_HCNT, "r13")
+            asm(f"mv_s #{SDROW_MISSES // 4},r17")
+            loop = asm.label(name)
+            asm(f"{loop}:")
+            for _ in range(4):
+                for line in body:
+                    asm(line)
+            asm("sub #1,r17")
+            asm(f"bra ne,{loop},nop")
+            asm.comm_read(COMM_VDG, VID_HCNT, "r10")
+            pos = asm.label("pos")
+            for line in ("sub r13,r10", f"bra ge,{pos},nop", "add #3432,r10", f"{pos}:",
+                         "st_s r10,(r16)", "add #4,r16"):
+                asm(line)
+
+        # each loop on lines of its own, all in Main Bus SDRAM's 8 MB
+        for i, d in enumerate(SDROW_STRIDES if part == "stride" else ()):
+            _in_sdram(0x40500000 + i * 0x20000 + SDROW_MISSES * d)
+            timed(f"st{d}", (f"mv_s #${0x40500000 + i * 0x20000:08X},r19", f"mv_s #{d},r18"),
+                  ["ld_s (r19),r21", "add r18,r19"])
+        if part == "stride":
+            for name, p, q in (("near", 0x40600000, 0x40600020), ("far", 0x40610000, 0x40710000)):
+                _in_sdram(q + SDROW_MISSES * 64)
+                timed(f"b2b{name}", (f"mv_s #${p:08X},r19", f"mv_s #${q:08X},r20"),
+                      ["ld_s (r19),r21", "ld_s (r20),r22", "add #64,r19", "add #64,r20"])
+        for i, d in enumerate(SDROW_APART if part == "apart" else ()):
+            p = 0x40620000 + i * 0x2000
+            _in_sdram(p + d + 0x400 + SDROW_MISSES * 32)
+            timed(f"ap{d:x}", (f"mv_s #${p:08X},r19", f"mv_s #${p + d + 0x400:08X},r20"),
+                  ["ld_s (r19),r21", "add #32,r19", "ld_s (r20),r22", "add #32,r20"])
+        asm.comm_write(COMM_VDG, VID_CTRL, "r23")
+        copy = asm.label("copy")
+        n = len(sdrow_value_names(part))
         for line in (f"mv_s #${MISSGAP_VALS:08X},r15", "mv_s #RESULTS,r1", f"mv_s #{n},r14",
                      f"{copy}:", "ld_s (r15),r13", "nop", "st_s r13,(r1)", "add #4,r15",
                      "add #4,r1", "sub #1,r14", f"bra ne,{copy},nop"):
@@ -924,6 +1119,19 @@ def generate_t4_extra():
         missgap_tests.append({"id": 0x440 + i, "name": f"missgap_{kind}_mpe0", "group": 4,
                               "mpe": 0, "entry": entry, "kind": "functional", "risk": 4,
                               "values": missgap_value_names(), "params": {"second": kind}})
+    for i, off in enumerate((False, True)):
+        kind = "off" if off else "on"
+        entry = f"_t4_vidbus_{kind}"
+        asm += test_block(entry, _vidbus_test(i, off))
+        missgap_tests.append({"id": 0x450 + i, "name": f"vidbus_{kind}_mpe0", "group": 4,
+                              "mpe": 0, "entry": entry, "kind": "functional", "risk": 4,
+                              "values": vidbus_value_names(), "params": {"display": kind}})
+    for i, part in enumerate(("stride", "apart")):
+        entry = f"_t4_sdrow_{part}"
+        asm += test_block(entry, _sdrow_test(part))
+        missgap_tests.append({"id": 0x452 + i, "name": f"sdrow_{part}_mpe0", "group": 4,
+                              "mpe": 0, "entry": entry, "kind": "functional", "risk": 4,
+                              "values": sdrow_value_names(part)})
     tests = [{"id": 0x400, "name": "store_policy_mpe0", "group": 4, "mpe": 0,
               "entry": "_t4_store_policy", "kind": "functional", "risk": 4,
               "values": POLICY_VALUES},

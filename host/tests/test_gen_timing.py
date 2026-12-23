@@ -226,6 +226,19 @@ class MissGapTest(unittest.TestCase):
         self.assertNotIn("ld_s (r20),r22", block("dirty"))
         self.assertIn("ld_s (r20),r22", block("hit"))
 
+    def test_vidbus_and_sdrow_tests(self):
+        _, tests = generate_t4_extra()
+        names = {t["name"]: t for t in tests}
+        self.assertEqual(names["vidbus_off_mpe0"]["values"][:2], ["vidctrl", "t0"])
+        self.assertEqual(names["sdrow_stride_mpe0"]["values"][-3:], ["stride_4096", "b2b_near", "b2b_far"])
+        self.assertEqual(names["sdrow_apart_mpe0"]["values"][-1], "apart_100000")
+
+    def test_lines_stay_in_main_bus_sdram(self):
+        from nuonprobe import gen_timing
+        with self.assertRaises(ValueError):
+            gen_timing._in_sdram(0x40800000)
+        gen_timing._in_sdram(0x407FFFE0)
+
     @unittest.skipUnless(LLAMA.exists(), "VM Labs SDK not found")
     def test_missgap_source_assembles(self):
         asm, _ = generate_t4_extra()
