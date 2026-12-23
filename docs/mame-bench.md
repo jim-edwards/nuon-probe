@@ -21,7 +21,11 @@ its entry label to `<entry>_end`: the block the probe copies to an MPE's
 instruction RAM. `mame_bench.lua` then does in MAME what `probe/src/mpe.c`
 does on the player:
 
-1. stop all four MPEs (`mpectl` go clear) and clear `excepsrc`;
+1. stop all four MPEs (`mpectl` go clear) and clear `excepsrc`; set MPE
+   0's caches as the player's BIOS leaves them, and the VDG's vidCtrl as
+   the debug monitor had it for the hardware runs (`182`: the main channel
+   on, 16-bit pixels), since the display's fetches change what a cache
+   miss costs;
 2. clear the first 4 KB of the MPE's data RAM and write the dump parameters
    at `20100F00`: the dump buffer (where the hardware run had it, as the
    window tests read it back; otherwise `40200000`), 2 MB, and `40400000`;

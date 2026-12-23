@@ -1,0 +1,62 @@
+{
+ "boot_nonce": 647478866,
+ "captured": "2026-12-23T08:27:12.093657",
+ "channel": {
+  "link": "ok"
+ },
+ "chip": "Aries 2 (MMP-L3C)",
+ "disc_version": 65550,
+ "dumps": {},
+ "from": "link",
+ "log": [
+  "dump buffer 2048 KB at 40352900"
+ ],
+ "player": "DVD-N501",
+ "run_end": {
+  "sent": 2,
+  "skipped": 0
+ },
+ "run_id": "hw-sdrow",
+ "sample_rate": 0,
+ "suite_hash": 2988721476,
+ "suite_matches": true,
+ "summary": {},
+ "tests": {
+  "sdrow_apart_mpe0": {
+   "derived": {},
+   "elapsed_us": 2426,
+   "id": 67109971,
+   "status": "ok",
+   "values": {
+    "apart_1000": 3212,
+    "apart_10000": 3226,
+    "apart_100000": 3226,
+    "apart_2000": 3212,
+    "apart_4000": 3220,
+    "apart_40000": 3222,
+    "apart_800": 3212,
+    "apart_8000": 3226,
+    "vidctrl": 386
+   }
+  },
+  "sdrow_stride_mpe0": {
+   "derived": {},
+   "elapsed_us": 1620,
+   "id": 67109970,
+   "status": "ok",
+   "values": {
+    "b2b_far": 3212,
+    "b2b_near": 3028,
+    "stride_1024": 1644,
+    "stride_128": 1569,
+    "stride_2048": 1644,
+    "stride_256": 1572,
+    "stride_32": 1564,
+    "stride_4096": 1644,
+    "stride_512": 1598,
+    "stride_64": 1554,
+    "vidctrl": 386
+   }
+  }
+ }
+}

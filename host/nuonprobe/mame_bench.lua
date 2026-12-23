@@ -29,6 +29,9 @@ local DCACHECTL = 0x20500FF8
 local ICACHECTL = 0x20500FFC
 local MPE_GO = 0x2
 local MPE_GO_CLR = 0x1
+-- vidCtrl as the player's debug monitor had it for the hardware runs
+-- (vidbus_on read it): the main channel on, 16-bit pixels
+local MONITOR_VIDCTRL = 0x182
 
 -- the data file gives the dump parameters (dump buffer, its size, pixel
 -- buffer, all in Main Bus SDRAM) and the tests
@@ -47,6 +50,15 @@ local function stop_all()
 	-- MPE 0's caches as the player's BIOS leaves them (run 12's config_mpe0)
 	space(0):write_u32(DCACHECTL, 0x211)
 	space(0):write_u32(ICACHECTL, 0x32)
+	-- the display on, as on the player: MAME then takes the cache misses
+	-- in the picture as the player has them, with SDRAM's open row closed
+	-- by the display's fetches. vidCtrl is the VDG's register 0, the
+	-- first of the Aries device's saved m_io.
+	for name, index in pairs(manager.machine.devices[":nuon"].items) do
+		if name:match("m_io$") then
+			emu.item(index):write(0, MONITOR_VIDCTRL)
+		end
+	end
 end
 
 local function load(m, code)

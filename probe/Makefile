@@ -27,6 +27,12 @@ O := $(B)/obj
 SUITE_FLAGS := $(if $(filter 1,$(NUANCE)),--nuance,)
 TABLE_FLAGS := $(SUITE_FLAGS) $(if $(filter 1,$(PLAYER_ONLY)),--player-only-too,) \
 	$(if $(ONLY),--only '$(ONLY)',)
+# The table's flags, kept in a file that changes when they do, so that
+# another ONLY in the same build directory makes the table again.
+ifneq ($(file < $(B)/table_flags),$(strip $(TABLE_FLAGS)))
+$(shell mkdir -p $(B))
+$(file > $(B)/table_flags,$(strip $(TABLE_FLAGS)))
+endif
 
 # NUON.CD may not exceed 4.5 MB.
 NUON_CD_LIMIT := 4718592
@@ -82,7 +88,8 @@ $(O)/%.o: src/%.s | $(O)
 $(O)/%.o: asm/%.s asm/*.i | $(O)
 	$(AS) -I asm -o $@ $<
 
-$(B)/suite_table.s $(B)/suite.json: ../suite/*.toml ../host/nuonprobe/suite.py Makefile $(B)/gen/stamp | $(O)
+$(B)/suite_table.s $(B)/suite.json: ../suite/*.toml ../host/nuonprobe/suite.py Makefile $(B)/table_flags \
+		$(B)/gen/stamp | $(O)
 	PYTHONPATH=../host $(PYTHON) -m nuonprobe.suite ../suite $(B)/suite_table.s $(B)/suite.json \
 		--extra $(B)/gen $(TABLE_FLAGS)
 

@@ -722,9 +722,16 @@ def _vidbus_test(index, off):
 SDROW_STRIDES = (32, 64, 128, 256, 512, 1024, 2048, 4096)
 SDROW_APART = (0x800, 0x1000, 0x2000, 0x4000, 0x8000, 0x10000, 0x40000, 0x100000)
 SDROW_MISSES = 32
+# sdrow_idle: a miss, an idle wait (a loop of k turns), then a miss in the
+# same row, stamped alone: how long does the row stay open?
+SDROW_IDLE = (0, 4, 8, 16, 32, 64, 128, 256)
+SDROW_IDLE_REPS = 4
 
 
 def sdrow_value_names(part):
+    if part == "idle":
+        return (["vidctrl"] + [f"{v}{k}_r{r}" for r in range(SDROW_IDLE_REPS) for k in SDROW_IDLE
+                               for v in ("t", "at")] + ["turn_ticks"])
     if part == "stride":
         return ["vidctrl"] + [f"stride_{d}" for d in SDROW_STRIDES] + ["b2b_near", "b2b_far"]
     return ["vidctrl"] + [f"apart_{d:x}" for d in SDROW_APART]
@@ -766,6 +773,43 @@ def _sdrow_test(part):
             _in_sdram(0x40500000 + i * 0x20000 + SDROW_MISSES * d)
             timed(f"st{d}", (f"mv_s #${0x40500000 + i * 0x20000:08X},r19", f"mv_s #{d},r18"),
                   ["ld_s (r19),r21", "add r18,r19"])
+        if part == "idle":
+            # each step on its own row, the second line the next one
+            _in_sdram(0x40640000 + SDROW_IDLE_REPS * len(SDROW_IDLE) * 0x400)
+            asm("mv_s #$40640000,r18")
+            asm(f"mv_s #{SDROW_IDLE_REPS},r17")
+            rep = asm.label("rep")
+            asm(f"{rep}:")
+            for k in SDROW_IDLE:
+                asm("copy r18,r19")
+                asm("ld_s (r19),r21")
+                asm("nop")
+                if k:
+                    idle = asm.label("idle")
+                    for line in (f"mv_s #{k},r14", f"{idle}:", "sub #1,r14", f"bra ne,{idle},nop"):
+                        asm(line)
+                asm("add #32,r19")
+                asm.comm_read(COMM_VDG, VID_HCNT, "r13")
+                asm("ld_s (r19),r21")
+                asm("nop")
+                asm.comm_read(COMM_VDG, VID_HCNT, "r10")
+                pos = asm.label("pos")
+                for line in ("sub r13,r10", f"bra ge,{pos},nop", "add #3432,r10", f"{pos}:",
+                             "st_s r10,(r16)", "add #4,r16", "st_s r13,(r16)", "add #4,r16",
+                             "add #$400,r18"):
+                    asm(line)
+            asm("sub #1,r17")
+            asm(f"bra ne,{rep},nop")
+            # what one turn of the idle loop takes: 256 turns, stamped
+            asm.comm_read(COMM_VDG, VID_HCNT, "r13")
+            idle = asm.label("turns")
+            for line in ("mv_s #256,r14", f"{idle}:", "sub #1,r14", f"bra ne,{idle},nop"):
+                asm(line)
+            asm.comm_read(COMM_VDG, VID_HCNT, "r10")
+            pos = asm.label("pos")
+            for line in ("sub r13,r10", f"bra ge,{pos},nop", "add #3432,r10", f"{pos}:",
+                         "st_s r10,(r16)", "add #4,r16"):
+                asm(line)
         if part == "stride":
             for name, p, q in (("near", 0x40600000, 0x40600020), ("far", 0x40610000, 0x40710000)):
                 _in_sdram(q + SDROW_MISSES * 64)
@@ -1126,7 +1170,7 @@ def generate_t4_extra():
         missgap_tests.append({"id": 0x450 + i, "name": f"vidbus_{kind}_mpe0", "group": 4,
                               "mpe": 0, "entry": entry, "kind": "functional", "risk": 4,
                               "values": vidbus_value_names(), "params": {"display": kind}})
-    for i, part in enumerate(("stride", "apart")):
+    for i, part in enumerate(("stride", "apart", "idle")):
         entry = f"_t4_sdrow_{part}"
         asm += test_block(entry, _sdrow_test(part))
         missgap_tests.append({"id": 0x452 + i, "name": f"sdrow_{part}_mpe0", "group": 4,
