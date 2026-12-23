@@ -1402,7 +1402,7 @@ BDU_REGS = 0x20501200      # vldcmd; the rest follow at 16-byte steps
 BDU_TESTS = [(k, 0x3F, True) for k in (0, 1, 4, 16, 63)] + [(4, 0x20, True), (16, 0x20, True),
                                                               (4, 0x3F, False), (16, 0x3F, False)]
 BDU_VALUES = ["to_bdu_done", "to_dct_done", "ticks", "vldstatus", "intsrc", "data_before",
-              "data_after", "debug1", "debug2", "debug3"]
+              "data_after", "debug1", "debug2", "debug3", "cc_after_cmd", "to_cf0"]
 BDU_POLL_LIMIT = 50000
 
 
@@ -1481,7 +1481,13 @@ def _bdu_test(k, cbp, intra):
         for line in (f"mv_s #${0x20501310:08X},r16", "ld_s (r16),r26", "nop"):
             asm(line)
         asm.comm_read(COMM_VDG, VID_HCNT, "r20")
-        for line in ("mv_s #0,r21", "mv_s #0,r22", "mv_s #5,r13", "st_s r13,(r15)"):
+        # cf0 (cc bit 9): set again once the BDU is done with the bit shifter
+        for line in ("mv_s #0,r21", "mv_s #0,r22", "mv_s #0,r11", "mv_s #5,r13", "st_s r13,(r15)",
+                     "ld_s cc,r3", "nop"):
+            asm(line)
+        loop, out = asm.label("waitcf0"), asm.label("outcf0")
+        for line in (f"{loop}:", "add #1,r11", f"cmp #{BDU_POLL_LIMIT},r11", f"bra eq,{out},nop",
+                     "ld_s cc,r13", "nop", "btst #9,r13", f"bra eq,{loop},nop", f"{out}:"):
             asm(line)
         for bit, cnt in ((22, "r21"), (23, "r22")):
             loop, out = asm.label(f"wait{bit}"), asm.label(f"out{bit}")
@@ -1515,7 +1521,8 @@ def _bdu_test(k, cbp, intra):
         for line in (f"mv_s #${DMA_CMD:08X},r16", "st_s r16,mdmacptr"):
             asm(line)
         _dma_wait(asm, "mdmactl")
-        for i, r in enumerate(("r21", "r22", "r23", "r24", "r25", "r26", "r27", "r28", "r29", "r30")):
+        for i, r in enumerate(("r21", "r22", "r23", "r24", "r25", "r26", "r27", "r28", "r29", "r30",
+                               "r3", "r11")):
             asm.store(r, i)
     return body
 
