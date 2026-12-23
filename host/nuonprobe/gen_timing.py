@@ -1387,6 +1387,139 @@ def _pix_tick_test(ptype, xlen, ylen, vertical, direct, read):
     return body
 
 
+# Disc 1.14: the BDU's time for a macroblock. MPE 1 (the partner) puts a
+# bitstream of block data in its data RAM and starts VLD DMA channel A on
+# it; MPE 2 resets the BDU, sets an intra (or non-intra) macroblock up,
+# has the BDU find the stream's start code and skips its value, then has
+# the BDU decode one
+# macroblock (vldcmd 5), counting turns of a loop until bdumbdone (intsrc
+# bit 22) and then until mcudctdone (23), with video counter stamps
+# around both. Every coded block has k coefficients of run 0, level 1;
+# an intra block's DC has size 0. The MCU is emptied afterwards with a
+# motion predictor write into the runner's buffer.
+BDU_FEED = 0x20100800      # the bitstream in MPE 1's data RAM
+BDU_REGS = 0x20501200      # vldcmd; the rest follow at 16-byte steps
+BDU_TESTS = [(k, 0x3F, True) for k in (0, 1, 4, 16, 63)] + [(4, 0x20, True), (16, 0x20, True),
+                                                              (4, 0x3F, False), (16, 0x3F, False)]
+BDU_VALUES = ["to_bdu_done", "to_dct_done", "ticks", "vldstatus", "intsrc", "data_before",
+              "data_after", "debug1", "debug2", "debug3"]
+BDU_POLL_LIMIT = 50000
+
+
+def bdu_bitstream(k, cbp, intra):
+    """A start code (slice 1), then the block data of one macroblock
+    (ISO/IEC 13818-2 tables B.12-B.14), then ones to pad, as big-endian
+    longs. The start code lets the BDU find the macroblock whatever is left
+    in it from before: its resets do not empty what VLD DMA has brought.
+    Before it, 64 bytes of 10101010 (ends of blocks, and short DC sizes):
+    a decode started before on other data, which no reset stops, runs to
+    its end on them."""
+    bits = "10101010" * 64 + "0" * 23 + "1" + "00000001"
+    for b in range(6):
+        if not cbp >> (5 - b) & 1:
+            continue
+        if intra:
+            bits += "100" if b < 4 else "00"   # DC size 0
+            bits += "110" * k                 # run 0, level 1
+        elif k:
+            bits += "10" + "110" * (k - 1)    # the first coefficient is "1s"
+        bits += "10"                          # end of block
+    bits += "1" * ((-len(bits)) % 32) + "1" * 64
+    return [int(bits[i:i + 32], 2) for i in range(0, len(bits), 32)]
+
+
+def _bdu_feed(name, k, cbp, intra):
+    words = bdu_bitstream(k, cbp, intra)
+
+    def body(asm):
+        asm(f"mv_s #${BDU_FEED:08X},r15")
+        for w in words:
+            for line in (f"mv_s #${w:08X},r13", "st_s r13,(r15)", "add #4,r15"):
+                asm(line)
+        for line in ("mv_s #$20501120,r16", f"mv_s #${BDU_FEED & 0x7FFFF0:08X},r13",
+                     "st_s r13,(r16)", "mv_s #$20501100,r16",
+                     f"mv_s #${1 << 24 | len(words) * 4:08X},r13", "st_s r13,(r16)"):
+            asm(line)
+        idle = asm.label("idle")
+        asm(f"{idle}:")
+        asm(f"bra {idle},nop")
+    return test_block(f"_t5_bdufeed_{name}", body, done=False)
+
+
+def _bdu_test(k, cbp, intra):
+    def reg(n):
+        return BDU_REGS + 16 * n
+
+    def body(asm):
+        asm(f"mv_s #${reg(0):08X},r15")
+        for cmd in (4, 3, 2, 6):
+            asm(f"mv_s #{cmd},r13")
+            asm("st_s r13,(r15)")
+        # MPEG-2, intra_vlc_format 0, intra_dc_mult 1; quantiser_scale 1
+        for n, v in ((1, 1 << 3), (2, 1 | (1 << 7 if intra else 0)), (3, cbp), (5, 2)):
+            for line in (f"mv_s #${reg(n):08X},r16", f"mv_s #${v:X},r13", "st_s r13,(r16)"):
+                asm(line)
+
+        def pause(stem):
+            wait = asm.label(stem)
+            for line in ("mv_s #2000,r14", f"{wait}:", "sub #1,r14", f"bra ne,{wait},nop"):
+                asm(line)
+        # the feed starts; then the start code is looked for a bit at a time
+        # in vlddata, and it and its value are skipped
+        pause("fill")
+        look, found = asm.label("look"), asm.label("found")
+        for line in (f"mv_s #${reg(4):08X},r16", f"mv_s #${0x20501310:08X},r17",
+                     "mv_s #8000,r14", f"{look}:", "ld_s (r17),r13", "nop", "lsr #4,r13",
+                     "cmp #1,r13", f"bra eq,{found},nop", "mv_s #1,r13", "st_s r13,(r16)",
+                     "nop", "nop", "sub #1,r14", f"bra ne,{look},nop", f"{found}:",
+                     "mv_s #24,r13", "st_s r13,(r16)", "nop", "nop", "mv_s #8,r13",
+                     "st_s r13,(r16)"):
+            asm(line)
+        pause("skip")
+        asm("st_s #$00E00000,intclr")
+        # what the bit shifter holds before the decode
+        for line in (f"mv_s #${0x20501310:08X},r16", "ld_s (r16),r26", "nop"):
+            asm(line)
+        asm.comm_read(COMM_VDG, VID_HCNT, "r20")
+        for line in ("mv_s #0,r21", "mv_s #0,r22", "mv_s #5,r13", "st_s r13,(r15)"):
+            asm(line)
+        for bit, cnt in ((22, "r21"), (23, "r22")):
+            loop, out = asm.label(f"wait{bit}"), asm.label(f"out{bit}")
+            for line in (f"{loop}:", f"add #1,{cnt}", f"cmp #{BDU_POLL_LIMIT},{cnt}",
+                         f"bra eq,{out},nop", "ld_s intsrc,r13", "nop",
+                         f"btst #{bit},r13", f"bra eq,{loop},nop", f"{out}:"):
+                asm(line)
+        asm.comm_read(COMM_VDG, VID_HCNT, "r23")
+        pos = asm.label("pos")
+        for line in ("sub r20,r23", f"bra ge,{pos},nop", "add #3432,r23", f"{pos}:",
+                     f"mv_s #${0x20501300:08X},r16", "ld_s (r16),r24", "ld_s intsrc,r25", "nop",
+                     "mv_s #$00E00000,r13", "and r13,r25",
+                     # a load, then a nop: an mv_s straight after would
+                     # meet the load's result at the register file
+                     f"mv_s #${0x20501310:08X},r16", "ld_s (r16),r27", "nop",
+                     f"mv_s #${0x20501330:08X},r16", "ld_s (r16),r28", "nop",
+                     f"mv_s #${0x20501340:08X},r16", "ld_s (r16),r29", "nop",
+                     f"mv_s #${0x20501350:08X},r16", "ld_s (r16),r30", "nop"):
+            asm(line)
+        # empty the MCU: the macroblock written into the runner's buffer
+        flags = 1 << 16 | 2 << 14
+        for line in (f"mv_s #${DUMP_PARAMS:08X},r1", "ld_s (r1),r18", "nop",
+                     f"mv_s #${DMA_CMD:08X},r16"):
+            asm(line)
+        for i, f in enumerate((flags | 1 << 30, flags | 1 << 3 | 1 << 30, flags | 3 << 3 | 1 << 10)):
+            for line in (f"mv_s #${f:08X},r13", "st_s r13,(r16)", "add #4,r16",
+                         "st_s r18,(r16)", "add #4,r16", "mv_s #0,r13", "st_s r13,(r16)",
+                         "add #4,r16", "st_s r13,(r16)", "add #4,r16"):
+                asm(line)
+        _dma_wait(asm, "mdmactl")
+        for line in (f"mv_s #${DMA_CMD:08X},r16", "st_s r16,mdmacptr"):
+            asm(line)
+        _dma_wait(asm, "mdmactl")
+        for i, r in enumerate(("r21", "r22", "r23", "r24", "r25", "r26", "r27", "r28", "r29", "r30")):
+            asm.store(r, i)
+    return body
+
+
 def generate_t5_extra():
     asm, tests = "", []
     for bus in ("main", "other"):
@@ -1409,6 +1542,15 @@ def generate_t5_extra():
                           "values": ["active_ticks", "repeats", "window_ticks"],
                           "params": {"type": ptype, "xlen": xlen, "ylen": ylen,
                                      "vertical": vertical, "direct": direct, "read": read}})
+    for k, cbp, intra in BDU_TESTS:
+        name = f"bdu_{'intra' if intra else 'inter'}_k{k}_cbp{cbp:02x}"
+        entry = f"_t5_{name}"
+        asm += _bdu_feed(name, k, cbp, intra)
+        asm += test_block(entry, _bdu_test(k, cbp, intra))
+        tests.append({"id": 0x100 + len(tests), "name": f"{name}_mpe2", "group": 5, "mpe": 2,
+                      "entry": entry, "kind": "functional", "risk": 5, "values": BDU_VALUES,
+                      "params": {"k": k, "cbp": cbp, "intra": intra},
+                      "partner_mpe": 1, "partner_entry": f"_t5_bdufeed_{name}"})
     return asm, tests
 
 

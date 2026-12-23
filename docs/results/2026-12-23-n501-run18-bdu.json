@@ -1,0 +1,188 @@
+{
+ "boot_nonce": 678454113,
+ "captured": "2026-12-23T13:14:02.441474",
+ "channel": {
+  "link": "ok"
+ },
+ "chip": "Aries 2 (MMP-L3C)",
+ "disc_version": 65550,
+ "dumps": {},
+ "from": "link",
+ "log": [
+  "dump buffer 2048 KB at 40422900"
+ ],
+ "player": "DVD-N501",
+ "run_end": {
+  "sent": 9,
+  "skipped": 0
+ },
+ "run_id": "hw-bdu6",
+ "sample_rate": 0,
+ "suite_hash": 380384476,
+ "suite_matches": true,
+ "summary": {},
+ "tests": {
+  "bdu_inter_k16_cbp3f_mpe2": {
+   "derived": {},
+   "elapsed_us": 1160,
+   "id": 83886442,
+   "status": "ok",
+   "values": {
+    "data_after": 268435455,
+    "data_before": 191739611,
+    "debug1": 73634,
+    "debug2": 805292545,
+    "debug3": 3556802591,
+    "intsrc": 12582912,
+    "ticks": 963,
+    "to_bdu_done": 84,
+    "to_dct_done": 18,
+    "vldstatus": 0
+   }
+  },
+  "bdu_inter_k4_cbp3f_mpe2": {
+   "derived": {},
+   "elapsed_us": 1117,
+   "id": 83886441,
+   "status": "ok",
+   "values": {
+    "data_after": 178956970,
+    "data_before": 162977791,
+    "debug1": 73634,
+    "debug2": 715786753,
+    "debug3": 3489693727,
+    "intsrc": 12582912,
+    "ticks": 963,
+    "to_bdu_done": 84,
+    "to_dct_done": 18,
+    "vldstatus": 0
+   }
+  },
+  "bdu_intra_k0_cbp3f_mpe2": {
+   "derived": {},
+   "elapsed_us": 1223,
+   "id": 83886434,
+   "status": "ok",
+   "values": {
+    "data_after": 268435455,
+    "data_before": 155865634,
+    "debug1": 73634,
+    "debug2": 804260481,
+    "debug3": 3355475999,
+    "intsrc": 12582912,
+    "ticks": 963,
+    "to_bdu_done": 85,
+    "to_dct_done": 17,
+    "vldstatus": 0
+   }
+  },
+  "bdu_intra_k16_cbp20_mpe2": {
+   "derived": {},
+   "elapsed_us": 1390,
+   "id": 83886440,
+   "status": "ok",
+   "values": {
+    "data_after": 268435455,
+    "data_before": 162977791,
+    "debug1": 69666,
+    "debug2": 771754625,
+    "debug3": 3187703839,
+    "intsrc": 12582912,
+    "ticks": 963,
+    "to_bdu_done": 85,
+    "to_dct_done": 17,
+    "vldstatus": 0
+   }
+  },
+  "bdu_intra_k16_cbp3f_mpe2": {
+   "derived": {},
+   "elapsed_us": 1298,
+   "id": 83886437,
+   "status": "ok",
+   "values": {
+    "data_after": 268435455,
+    "data_before": 162978669,
+    "debug1": 73634,
+    "debug2": 804260481,
+    "debug3": 3355475999,
+    "intsrc": 12582912,
+    "ticks": 963,
+    "to_bdu_done": 85,
+    "to_dct_done": 17,
+    "vldstatus": 0
+   }
+  },
+  "bdu_intra_k1_cbp3f_mpe2": {
+   "derived": {},
+   "elapsed_us": 1507,
+   "id": 83886435,
+   "status": "ok",
+   "values": {
+    "data_after": 268435455,
+    "data_before": 162113961,
+    "debug1": 73634,
+    "debug2": 801114753,
+    "debug3": 3288367135,
+    "intsrc": 12582912,
+    "ticks": 963,
+    "to_bdu_done": 85,
+    "to_dct_done": 17,
+    "vldstatus": 0
+   }
+  },
+  "bdu_intra_k4_cbp20_mpe2": {
+   "derived": {},
+   "elapsed_us": 1253,
+   "id": 83886439,
+   "status": "ok",
+   "values": {
+    "data_after": 268435455,
+    "data_before": 162977791,
+    "debug1": 69666,
+    "debug2": 771754625,
+    "debug3": 3187703839,
+    "intsrc": 12582912,
+    "ticks": 963,
+    "to_bdu_done": 85,
+    "to_dct_done": 17,
+    "vldstatus": 0
+   }
+  },
+  "bdu_intra_k4_cbp3f_mpe2": {
+   "derived": {},
+   "elapsed_us": 1010,
+   "id": 83886436,
+   "status": "ok",
+   "values": {
+    "data_after": 178956970,
+    "data_before": 89478485,
+    "debug1": 73634,
+    "debug2": 715786881,
+    "debug3": 3489693727,
+    "intsrc": 12582912,
+    "ticks": 963,
+    "to_bdu_done": 85,
+    "to_dct_done": 17,
+    "vldstatus": 0
+   }
+  },
+  "bdu_intra_k63_cbp3f_mpe2": {
+   "derived": {},
+   "elapsed_us": 1179,
+   "id": 83886438,
+   "status": "ok",
+   "values": {
+    "data_after": 268435455,
+    "data_before": 162978669,
+    "debug1": 73634,
+    "debug2": 805046913,
+    "debug3": 3422584863,
+    "intsrc": 12582912,
+    "ticks": 963,
+    "to_bdu_done": 85,
+    "to_dct_done": 17,
+    "vldstatus": 0
+   }
+  }
+ }
+}

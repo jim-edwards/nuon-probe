@@ -246,6 +246,27 @@ class MissGapTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
 
+class BduTest(unittest.TestCase):
+    def test_bitstream(self):
+        from nuonprobe.gen_timing import bdu_bitstream
+        words = bdu_bitstream(1, 0x20, True)
+        bits = "".join(f"{w:032b}" for w in words)
+        lead = "10101010" * 64 + "0" * 23 + "1" + "00000001"
+        self.assertTrue(bits.startswith(lead))
+        # block 0 only: DC size 0, one coefficient (run 0, level 1), end of block
+        self.assertTrue(bits[len(lead):].startswith("100" + "110" + "10" + "1"))
+        self.assertEqual(len(bits) % 32, 0)
+
+    def test_one_test_and_feed_each(self):
+        from nuonprobe.gen_timing import BDU_TESTS
+        asm, tests = generate_t5_extra()
+        bdu = [t for t in tests if t["name"].startswith("bdu_")]
+        self.assertEqual(len(bdu), len(BDU_TESTS))
+        for t in bdu:
+            self.assertEqual((t["mpe"], t["partner_mpe"]), (2, 1))
+            self.assertIn(t["partner_entry"] + ":", asm)
+
+
 class BlobSizeTest(unittest.TestCase):
     def test_every_mpe_test_fits_instruction_ram(self):
         cof = ROOT / "build" / "probe.cof"
