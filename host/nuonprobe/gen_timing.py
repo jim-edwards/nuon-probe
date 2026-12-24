@@ -719,10 +719,15 @@ def _vidbus_test(index, off):
 # quarter of a line to a test; each value is the ticks (bits 31-22), the
 # line counter (21-12) and the pixel counter the load started at (11-0).
 # vidmap_off is the first quarter with the display off.
+#
+# Disc 1.16: vidpair_* time two misses in packets one after the other the
+# same way, over the second quarter: the next line (the same SDRAM row),
+# or a line 64 KB and a line on (another row).
 VIDMAP_STEPS = 286
 VIDMAP_STEP = 3
 VIDMAP_WINDOW = 64
-VIDMAP_PARTS = ("on0", "on1", "on2", "on3", "off0")
+VIDMAP_PARTS = ("on0", "on1", "on2", "on3", "off0", "pair_next1", "pair_far1")
+VIDPAIR_SECOND = {"next": 0x20, "far": 0x10020}
 
 
 def vidmap_value_names():
@@ -731,9 +736,10 @@ def vidmap_value_names():
 
 def _vidmap_test(index, part):
     off = part.startswith("off")
+    second = VIDPAIR_SECOND[part[5:-1]] if part.startswith("pair_") else None
     start = int(part[-1]) * VIDMAP_STEPS * VIDMAP_STEP
     base = 0x40480000 + index * 0x8000
-    _in_sdram(base + VIDMAP_STEPS * 0x40 + 0x60000)
+    _in_sdram(base + VIDMAP_STEPS * 0x40 + 0x60000 + (second or 0))
 
     def body(asm):
         if off:
@@ -747,9 +753,14 @@ def _vidmap_test(index, part):
         asm(f"mv_s #{VIDMAP_STEPS},r17")
         step = asm.label("step")
         asm(f"{step}:")
-        for k in (1, 2, 3):
-            for line in (f"mv_s #${k * 0x20000:X},r14", "add r19,r14", "ld_s (r14),r21", "nop"):
-                asm(line)
+        if second is not None:
+            asm(f"mv_s #${second:X},r20")
+            asm("add r19,r20")
+        for reg in ("r19",) + (("r20",) if second is not None else ()):
+            for k in (1, 2, 3):
+                for line in (f"mv_s #${k * 0x20000:X},r14", f"add {reg},r14", "ld_s (r14),r21",
+                             "nop"):
+                    asm(line)
         # wait for the target: (hcnt - target) mod a line under the window
         spin = asm.label("spin")
         asm(f"{spin}:")
@@ -759,6 +770,8 @@ def _vidmap_test(index, part):
                      f"{wrap}:", f"cmp #{VIDMAP_WINDOW},r14", f"bra ge,{spin},nop"):
             asm(line)
         asm("ld_s (r19),r21")
+        if second is not None:
+            asm("ld_s (r20),r22")
         asm("nop")
         asm.comm_read(COMM_VDG, VID_HCNT, "r10")
         asm.comm_read(COMM_VDG, VID_VCNT, "r12")
@@ -1244,9 +1257,10 @@ def generate_t4_extra():
                               "mpe": 0, "entry": entry, "kind": "functional", "risk": 4,
                               "values": sdrow_value_names(part)})
     for i, part in enumerate(VIDMAP_PARTS):
-        entry = f"_t4_vidmap_{part}"
+        name = f"vid{part}" if part.startswith("pair_") else f"vidmap_{part}"
+        entry = f"_t4_{name}"
         asm += test_block(entry, _vidmap_test(i, part))
-        missgap_tests.append({"id": 0x460 + i, "name": f"vidmap_{part}_mpe0", "group": 4,
+        missgap_tests.append({"id": 0x460 + i, "name": f"{name}_mpe0", "group": 4,
                               "mpe": 0, "entry": entry, "kind": "functional", "risk": 4,
                               "values": vidmap_value_names(), "params": {"part": part}})
     tests = [{"id": 0x400, "name": "store_policy_mpe0", "group": 4, "mpe": 0,
