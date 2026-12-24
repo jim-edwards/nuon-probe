@@ -712,6 +712,73 @@ def _vidbus_test(index, off):
     return body
 
 
+# Disc 1.15: where in a line the display holds a miss up. Each step
+# empties a fresh line's set (three other lines), waits until the video
+# line counter is at or just past its target, then times a load of the
+# line, stamped as missgap's are. The targets step 3 ticks at a time, a
+# quarter of a line to a test; each value is the ticks (bits 31-22), the
+# line counter (21-12) and the pixel counter the load started at (11-0).
+# vidmap_off is the first quarter with the display off.
+VIDMAP_STEPS = 286
+VIDMAP_STEP = 3
+VIDMAP_WINDOW = 64
+VIDMAP_PARTS = ("on0", "on1", "on2", "on3", "off0")
+
+
+def vidmap_value_names():
+    return [f"s{i}" for i in range(VIDMAP_STEPS)]
+
+
+def _vidmap_test(index, part):
+    off = part.startswith("off")
+    start = int(part[-1]) * VIDMAP_STEPS * VIDMAP_STEP
+    base = 0x40480000 + index * 0x8000
+    _in_sdram(base + VIDMAP_STEPS * 0x40 + 0x60000)
+
+    def body(asm):
+        if off:
+            asm.comm_read(COMM_VDG, VID_CTRL, "r23")
+            asm(f"mv_s #${~VIDBUS_OFF_MASK & 0xFFFFFFFF:08X},r24")
+            asm("and r23,r24")
+            asm.comm_write(COMM_VDG, VID_CTRL, "r24")
+        asm(f"mv_s #${base:08X},r19")
+        asm(f"mv_s #${MISSGAP_VALS:08X},r16")
+        asm(f"mv_s #{start},r18")
+        asm(f"mv_s #{VIDMAP_STEPS},r17")
+        step = asm.label("step")
+        asm(f"{step}:")
+        for k in (1, 2, 3):
+            for line in (f"mv_s #${k * 0x20000:X},r14", "add r19,r14", "ld_s (r14),r21", "nop"):
+                asm(line)
+        # wait for the target: (hcnt - target) mod a line under the window
+        spin = asm.label("spin")
+        asm(f"{spin}:")
+        asm.comm_read(COMM_VDG, VID_HCNT, "r13")
+        wrap = asm.label("wrap")
+        for line in ("copy r13,r14", "sub r18,r14", f"bra ge,{wrap},nop", "add #3432,r14",
+                     f"{wrap}:", f"cmp #{VIDMAP_WINDOW},r14", f"bra ge,{spin},nop"):
+            asm(line)
+        asm("ld_s (r19),r21")
+        asm("nop")
+        asm.comm_read(COMM_VDG, VID_HCNT, "r10")
+        asm.comm_read(COMM_VDG, VID_VCNT, "r12")
+        pos = asm.label("pos")
+        for line in ("sub r13,r10", f"bra ge,{pos},nop", "add #3432,r10", f"{pos}:",
+                     "asl #22,r10", "asl #12,r12", "or r12,r10", "or r13,r10",
+                     "st_s r10,(r16)", "add #4,r16", "add #$40,r19",
+                     f"add #{VIDMAP_STEP},r18", "sub #1,r17", f"bra ne,{step},nop"):
+            asm(line)
+        if off:
+            asm.comm_write(COMM_VDG, VID_CTRL, "r23")
+        copy = asm.label("copy")
+        n = len(vidmap_value_names())
+        for line in (f"mv_s #${MISSGAP_VALS:08X},r15", "mv_s #RESULTS,r1", f"mv_s #{n},r14",
+                     f"{copy}:", "ld_s (r15),r13", "nop", "st_s r13,(r1)", "add #4,r15",
+                     "add #4,r1", "sub #1,r14", f"bra ne,{copy},nop"):
+            asm(line)
+    return body
+
+
 # Disc 1.14: SDRAM rows. With the display off (as vidbus_off), MPE 0 loads
 # fresh lines in a row at a stride from 32 bytes to 4 KB, 32 misses each:
 # a miss in the row the last one opened is quicker. Then two streams far
@@ -1176,6 +1243,12 @@ def generate_t4_extra():
         missgap_tests.append({"id": 0x452 + i, "name": f"sdrow_{part}_mpe0", "group": 4,
                               "mpe": 0, "entry": entry, "kind": "functional", "risk": 4,
                               "values": sdrow_value_names(part)})
+    for i, part in enumerate(VIDMAP_PARTS):
+        entry = f"_t4_vidmap_{part}"
+        asm += test_block(entry, _vidmap_test(i, part))
+        missgap_tests.append({"id": 0x460 + i, "name": f"vidmap_{part}_mpe0", "group": 4,
+                              "mpe": 0, "entry": entry, "kind": "functional", "risk": 4,
+                              "values": vidmap_value_names(), "params": {"part": part}})
     tests = [{"id": 0x400, "name": "store_policy_mpe0", "group": 4, "mpe": 0,
               "entry": "_t4_store_policy", "kind": "functional", "risk": 4,
               "values": POLICY_VALUES},
