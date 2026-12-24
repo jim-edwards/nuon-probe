@@ -722,11 +722,13 @@ def _vidbus_test(index, off):
 #
 # Disc 1.16: vidpair_* time two misses in packets one after the other the
 # same way, over the second quarter: the next line (the same SDRAM row),
-# or a line 64 KB and a line on (another row).
+# or a line 64 KB and a line on (another row). vidstream_* time 4 or 8
+# misses to lines one after the other, in packets one after the other.
 VIDMAP_STEPS = 286
 VIDMAP_STEP = 3
 VIDMAP_WINDOW = 64
-VIDMAP_PARTS = ("on0", "on1", "on2", "on3", "off0", "pair_next1", "pair_far1")
+VIDMAP_PARTS = ("on0", "on1", "on2", "on3", "off0", "pair_next1", "pair_far1",
+                "stream4_1", "stream8_1")
 VIDPAIR_SECOND = {"next": 0x20, "far": 0x10020}
 
 
@@ -737,9 +739,15 @@ def vidmap_value_names():
 def _vidmap_test(index, part):
     off = part.startswith("off")
     second = VIDPAIR_SECOND[part[5:-1]] if part.startswith("pair_") else None
+    stream = int(part[6:-2]) if part.startswith("stream") else 0
     start = int(part[-1]) * VIDMAP_STEPS * VIDMAP_STEP
     base = 0x40480000 + index * 0x8000
-    _in_sdram(base + VIDMAP_STEPS * 0x40 + 0x60000 + (second or 0))
+    step_bytes, evict_apart = 0x40, 0x20000
+    if stream:
+        # each step's lines, and the lines that empty their sets, apart
+        base = 0x40500000 + (index - VIDMAP_PARTS.index("stream4_1")) * 0x30000
+        step_bytes, evict_apart = 0x200, 0x80000
+    _in_sdram(base + VIDMAP_STEPS * step_bytes + 3 * evict_apart + (second or 0))
 
     def body(asm):
         if off:
@@ -756,10 +764,16 @@ def _vidmap_test(index, part):
         if second is not None:
             asm(f"mv_s #${second:X},r20")
             asm("add r19,r20")
-        for reg in ("r19",) + (("r20",) if second is not None else ()):
+        lines = ["r19"] + (["r20"] if second is not None else [])
+        # registers the counter reads leave alone
+        for i, reg in zip(range(1, stream), ("r20", "r22", "r25", "r26", "r27", "r28", "r29")):
+            lines.append(reg)
+            asm(f"mv_s #{32 * i},{reg}")
+            asm(f"add r19,{reg}")
+        for reg in lines:
             for k in (1, 2, 3):
-                for line in (f"mv_s #${k * 0x20000:X},r14", f"add {reg},r14", "ld_s (r14),r21",
-                             "nop"):
+                for line in (f"mv_s #${k * evict_apart:X},r14", f"add {reg},r14",
+                             "ld_s (r14),r21", "nop"):
                     asm(line)
         # wait for the target: (hcnt - target) mod a line under the window
         spin = asm.label("spin")
@@ -769,16 +783,15 @@ def _vidmap_test(index, part):
         for line in ("copy r13,r14", "sub r18,r14", f"bra ge,{wrap},nop", "add #3432,r14",
                      f"{wrap}:", f"cmp #{VIDMAP_WINDOW},r14", f"bra ge,{spin},nop"):
             asm(line)
-        asm("ld_s (r19),r21")
-        if second is not None:
-            asm("ld_s (r20),r22")
+        for reg in lines:
+            asm(f"ld_s ({reg}),r21")
         asm("nop")
         asm.comm_read(COMM_VDG, VID_HCNT, "r10")
         asm.comm_read(COMM_VDG, VID_VCNT, "r12")
         pos = asm.label("pos")
         for line in ("sub r13,r10", f"bra ge,{pos},nop", "add #3432,r10", f"{pos}:",
                      "asl #22,r10", "asl #12,r12", "or r12,r10", "or r13,r10",
-                     "st_s r10,(r16)", "add #4,r16", "add #$40,r19",
+                     "st_s r10,(r16)", "add #4,r16", f"add #${step_bytes:X},r19",
                      f"add #{VIDMAP_STEP},r18", "sub #1,r17", f"bra ne,{step},nop"):
             asm(line)
         if off:
@@ -1257,7 +1270,7 @@ def generate_t4_extra():
                               "mpe": 0, "entry": entry, "kind": "functional", "risk": 4,
                               "values": sdrow_value_names(part)})
     for i, part in enumerate(VIDMAP_PARTS):
-        name = f"vid{part}" if part.startswith("pair_") else f"vidmap_{part}"
+        name = f"vid{part}" if part.startswith(("pair_", "stream")) else f"vidmap_{part}"
         entry = f"_t4_{name}"
         asm += test_block(entry, _vidmap_test(i, part))
         missgap_tests.append({"id": 0x460 + i, "name": f"{name}_mpe0", "group": 4,
