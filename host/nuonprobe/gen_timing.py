@@ -1015,6 +1015,82 @@ def _vidgap_test():
     return body
 
 
+# vidhold_*: a miss, a gap of 0 to 28 nops, then a second miss, from 16
+# places 4 ticks apart, and one miss alone from the same places: how long
+# the second miss takes, given how long ago the first let the bus go.
+# Value i is gap VIDHOLD_GAPS[i // 16] (None: the miss alone), place i % 16.
+VIDHOLD_GAPS = (None, 0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 20, 24, 28)
+VIDHOLD_PARTS = ("on", "off")
+VIDHOLD_BASE = 0x407A0000
+
+
+def vidhold_value_names():
+    names = []
+    for i in range(VIDRUN_PLACES * len(VIDHOLD_GAPS)):
+        gap = VIDHOLD_GAPS[i // VIDRUN_PLACES]
+        names.append(f"{'single' if gap is None else f'g{gap}'}p{i % VIDRUN_PLACES}")
+    return names
+
+
+def _vidhold_test(index, part):
+    off = part == "off"
+    stride = 128
+    base = VIDHOLD_BASE + index * 0x10000
+    _in_sdram(base + VIDRUN_PLACES * len(VIDHOLD_GAPS) * 2 * stride)
+    start = 1000
+
+    def body(asm):
+        if off:
+            asm.comm_read(COMM_VDG, VID_CTRL, "r23")
+            asm(f"mv_s #${~VIDBUS_OFF_MASK & 0xFFFFFFFF:08X},r24")
+            asm("and r23,r24")
+            asm.comm_write(COMM_VDG, VID_CTRL, "r24")
+        for count in (384, 192):
+            clean = asm.label("clean")
+            for line in (f"mv_s #${VIDSWEEP_CLEAN:08X},r19", f"mv_s #{count},r17", f"{clean}:",
+                         "ld_s (r19),r21", "add #32,r19", "sub #1,r17", f"bra ne,{clean},nop"):
+                asm(line)
+        asm(f"mv_s #${base:08X},r19")
+        asm(f"mv_s #${MISSGAP_VALS:08X},r16")
+        for gap in VIDHOLD_GAPS:
+            asm(f"mv_s #{start},r18")
+            asm(f"mv_s #{VIDRUN_PLACES},r17")
+            step = asm.label("step")
+            asm(f"{step}:")
+            spin = asm.label("spin")
+            asm(f"{spin}:")
+            asm.comm_read(COMM_VDG, VID_HCNT, "r13")
+            wrap = asm.label("wrap")
+            for line in ("copy r13,r14", "sub r18,r14", f"bra ge,{wrap},nop", "add #3432,r14",
+                         f"{wrap}:", f"cmp #{VIDMAP_WINDOW},r14", f"bra ge,{spin},nop"):
+                asm(line)
+            asm("ld_s (r19),r21")
+            asm(f"add #{stride},r19")
+            if gap is not None:
+                for _ in range(gap):
+                    asm("nop")
+                asm("ld_s (r19),r21")
+                asm(f"add #{stride},r19")
+            asm("nop")
+            asm.comm_read(COMM_VDG, VID_HCNT, "r10")
+            asm.comm_read(COMM_VDG, VID_VCNT, "r12")
+            pos = asm.label("pos")
+            for line in ("sub r13,r10", f"bra ge,{pos},nop", "add #3432,r10", f"{pos}:",
+                         "asl #22,r10", "asl #12,r12", "or r12,r10", "or r13,r10",
+                         "st_s r10,(r16)", "add #4,r16",
+                         f"add #{VIDRUN_PLACE_STEP},r18", "sub #1,r17", f"bra ne,{step},nop"):
+                asm(line)
+        if off:
+            asm.comm_write(COMM_VDG, VID_CTRL, "r23")
+        copy = asm.label("copy")
+        n = len(vidhold_value_names())
+        for line in (f"mv_s #${MISSGAP_VALS:08X},r15", "mv_s #RESULTS,r1", f"mv_s #{n},r14",
+                     f"{copy}:", "ld_s (r15),r13", "nop", "st_s r13,(r1)", "add #4,r15",
+                     "add #4,r1", "sub #1,r14", f"bra ne,{copy},nop"):
+            asm(line)
+    return body
+
+
 # Disc 1.14: SDRAM rows. With the display off (as vidbus_off), MPE 0 loads
 # fresh lines in a row at a stride from 32 bytes to 4 KB, 32 misses each:
 # a miss in the row the last one opened is quicker. Then two streams far
@@ -1502,6 +1578,12 @@ def generate_t4_extra():
     missgap_tests.append({"id": 0x47C, "name": "vidgap_s128_mpe0", "group": 4,
                           "mpe": 0, "entry": "_t4_vidgap", "kind": "functional", "risk": 4,
                           "values": vidgap_value_names()})
+    for i, part in enumerate(VIDHOLD_PARTS):
+        entry = f"_t4_vidhold_{part}"
+        asm += test_block(entry, _vidhold_test(i, part))
+        missgap_tests.append({"id": 0x47D + i, "name": f"vidhold_{part}_mpe0", "group": 4,
+                              "mpe": 0, "entry": entry, "kind": "functional", "risk": 4,
+                              "values": vidhold_value_names(), "params": {"part": part}})
     tests = [{"id": 0x400, "name": "store_policy_mpe0", "group": 4, "mpe": 0,
               "entry": "_t4_store_policy", "kind": "functional", "risk": 4,
               "values": POLICY_VALUES},
