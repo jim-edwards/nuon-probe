@@ -1,0 +1,642 @@
+{
+ "boot_nonce": 3191184835,
+ "captured": "2026-12-28T12:19:01.640857",
+ "channel": {
+  "link": "ok"
+ },
+ "chip": "Aries 2 (MMP-L3C)",
+ "disc_version": 65552,
+ "dumps": {},
+ "from": "link",
+ "log": [
+  "dump buffer 2048 KB at 40401800"
+ ],
+ "player": "DVD-N501",
+ "run_end": {
+  "sent": 56,
+  "skipped": 0
+ },
+ "run_id": "2026-12-28-n501-run28-dmavid",
+ "sample_rate": 0,
+ "suite_hash": 1478908635,
+ "suite_matches": true,
+ "summary": {},
+ "tests": {
+  "dmavid_off_read_127_mpe1": {
+   "derived": {},
+   "elapsed_us": 1315,
+   "id": 83886484,
+   "status": "ok",
+   "values": {
+    "active_ticks": 3979,
+    "repeats": 32,
+    "window_ticks": 432
+   }
+  },
+  "dmavid_off_read_12_mpe1": {
+   "derived": {},
+   "elapsed_us": 1556,
+   "id": 83886477,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1223,
+    "repeats": 32,
+    "window_ticks": 192
+   }
+  },
+  "dmavid_off_read_16_mpe1": {
+   "derived": {},
+   "elapsed_us": 1436,
+   "id": 83886478,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1319,
+    "repeats": 32,
+    "window_ticks": 208
+   }
+  },
+  "dmavid_off_read_1_mpe1": {
+   "derived": {},
+   "elapsed_us": 1179,
+   "id": 83886471,
+   "status": "ok",
+   "values": {
+    "active_ticks": 839,
+    "repeats": 32,
+    "window_ticks": 176
+   }
+  },
+  "dmavid_off_read_24_mpe1": {
+   "derived": {},
+   "elapsed_us": 1220,
+   "id": 83886479,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1511,
+    "repeats": 32,
+    "window_ticks": 224
+   }
+  },
+  "dmavid_off_read_2_mpe1": {
+   "derived": {},
+   "elapsed_us": 1127,
+   "id": 83886472,
+   "status": "ok",
+   "values": {
+    "active_ticks": 905,
+    "repeats": 32,
+    "window_ticks": 176
+   }
+  },
+  "dmavid_off_read_32_mpe1": {
+   "derived": {},
+   "elapsed_us": 1295,
+   "id": 83886480,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1705,
+    "repeats": 32,
+    "window_ticks": 240
+   }
+  },
+  "dmavid_off_read_3_mpe1": {
+   "derived": {},
+   "elapsed_us": 1109,
+   "id": 83886473,
+   "status": "ok",
+   "values": {
+    "active_ticks": 967,
+    "repeats": 32,
+    "window_ticks": 176
+   }
+  },
+  "dmavid_off_read_48_mpe1": {
+   "derived": {},
+   "elapsed_us": 1313,
+   "id": 83886481,
+   "status": "ok",
+   "values": {
+    "active_ticks": 2089,
+    "repeats": 32,
+    "window_ticks": 272
+   }
+  },
+  "dmavid_off_read_4_mpe1": {
+   "derived": {},
+   "elapsed_us": 995,
+   "id": 83886474,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1038,
+    "repeats": 32,
+    "window_ticks": 176
+   }
+  },
+  "dmavid_off_read_64_mpe1": {
+   "derived": {},
+   "elapsed_us": 1524,
+   "id": 83886482,
+   "status": "ok",
+   "values": {
+    "active_ticks": 2473,
+    "repeats": 32,
+    "window_ticks": 304
+   }
+  },
+  "dmavid_off_read_6_mpe1": {
+   "derived": {},
+   "elapsed_us": 1363,
+   "id": 83886475,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1087,
+    "repeats": 32,
+    "window_ticks": 192
+   }
+  },
+  "dmavid_off_read_8_mpe1": {
+   "derived": {},
+   "elapsed_us": 1323,
+   "id": 83886476,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1127,
+    "repeats": 32,
+    "window_ticks": 192
+   }
+  },
+  "dmavid_off_read_96_mpe1": {
+   "derived": {},
+   "elapsed_us": 1643,
+   "id": 83886483,
+   "status": "ok",
+   "values": {
+    "active_ticks": 3241,
+    "repeats": 32,
+    "window_ticks": 368
+   }
+  },
+  "dmavid_off_write_127_mpe1": {
+   "derived": {},
+   "elapsed_us": 1503,
+   "id": 83886498,
+   "status": "ok",
+   "values": {
+    "active_ticks": 3744,
+    "repeats": 32,
+    "window_ticks": 432
+   }
+  },
+  "dmavid_off_write_12_mpe1": {
+   "derived": {},
+   "elapsed_us": 1329,
+   "id": 83886491,
+   "status": "ok",
+   "values": {
+    "active_ticks": 768,
+    "repeats": 32,
+    "window_ticks": 192
+   }
+  },
+  "dmavid_off_write_16_mpe1": {
+   "derived": {},
+   "elapsed_us": 1124,
+   "id": 83886492,
+   "status": "ok",
+   "values": {
+    "active_ticks": 869,
+    "repeats": 32,
+    "window_ticks": 208
+   }
+  },
+  "dmavid_off_write_1_mpe1": {
+   "derived": {},
+   "elapsed_us": 962,
+   "id": 83886485,
+   "status": "ok",
+   "values": {
+    "active_ticks": 512,
+    "repeats": 32,
+    "window_ticks": 176
+   }
+  },
+  "dmavid_off_write_24_mpe1": {
+   "derived": {},
+   "elapsed_us": 945,
+   "id": 83886493,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1088,
+    "repeats": 32,
+    "window_ticks": 224
+   }
+  },
+  "dmavid_off_write_2_mpe1": {
+   "derived": {},
+   "elapsed_us": 988,
+   "id": 83886486,
+   "status": "ok",
+   "values": {
+    "active_ticks": 512,
+    "repeats": 32,
+    "window_ticks": 176
+   }
+  },
+  "dmavid_off_write_32_mpe1": {
+   "derived": {},
+   "elapsed_us": 1102,
+   "id": 83886494,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1280,
+    "repeats": 32,
+    "window_ticks": 240
+   }
+  },
+  "dmavid_off_write_3_mpe1": {
+   "derived": {},
+   "elapsed_us": 1151,
+   "id": 83886487,
+   "status": "ok",
+   "values": {
+    "active_ticks": 544,
+    "repeats": 32,
+    "window_ticks": 176
+   }
+  },
+  "dmavid_off_write_48_mpe1": {
+   "derived": {},
+   "elapsed_us": 1521,
+   "id": 83886495,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1696,
+    "repeats": 32,
+    "window_ticks": 272
+   }
+  },
+  "dmavid_off_write_4_mpe1": {
+   "derived": {},
+   "elapsed_us": 974,
+   "id": 83886488,
+   "status": "ok",
+   "values": {
+    "active_ticks": 576,
+    "repeats": 32,
+    "window_ticks": 176
+   }
+  },
+  "dmavid_off_write_64_mpe1": {
+   "derived": {},
+   "elapsed_us": 1505,
+   "id": 83886496,
+   "status": "ok",
+   "values": {
+    "active_ticks": 2112,
+    "repeats": 32,
+    "window_ticks": 304
+   }
+  },
+  "dmavid_off_write_6_mpe1": {
+   "derived": {},
+   "elapsed_us": 1286,
+   "id": 83886489,
+   "status": "ok",
+   "values": {
+    "active_ticks": 608,
+    "repeats": 32,
+    "window_ticks": 192
+   }
+  },
+  "dmavid_off_write_8_mpe1": {
+   "derived": {},
+   "elapsed_us": 986,
+   "id": 83886490,
+   "status": "ok",
+   "values": {
+    "active_ticks": 672,
+    "repeats": 32,
+    "window_ticks": 192
+   }
+  },
+  "dmavid_off_write_96_mpe1": {
+   "derived": {},
+   "elapsed_us": 1543,
+   "id": 83886497,
+   "status": "ok",
+   "values": {
+    "active_ticks": 2944,
+    "repeats": 32,
+    "window_ticks": 368
+   }
+  },
+  "dmavid_on_read_127_mpe1": {
+   "derived": {},
+   "elapsed_us": 971,
+   "id": 83886456,
+   "status": "ok",
+   "values": {
+    "active_ticks": 7645,
+    "repeats": 32,
+    "window_ticks": 432
+   }
+  },
+  "dmavid_on_read_12_mpe1": {
+   "derived": {},
+   "elapsed_us": 1121,
+   "id": 83886449,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1391,
+    "repeats": 32,
+    "window_ticks": 192
+   }
+  },
+  "dmavid_on_read_16_mpe1": {
+   "derived": {},
+   "elapsed_us": 1000,
+   "id": 83886450,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1467,
+    "repeats": 32,
+    "window_ticks": 208
+   }
+  },
+  "dmavid_on_read_1_mpe1": {
+   "derived": {},
+   "elapsed_us": 1118,
+   "id": 83886443,
+   "status": "ok",
+   "values": {
+    "active_ticks": 970,
+    "repeats": 32,
+    "window_ticks": 176
+   }
+  },
+  "dmavid_on_read_24_mpe1": {
+   "derived": {},
+   "elapsed_us": 1132,
+   "id": 83886451,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1676,
+    "repeats": 32,
+    "window_ticks": 224
+   }
+  },
+  "dmavid_on_read_2_mpe1": {
+   "derived": {},
+   "elapsed_us": 1156,
+   "id": 83886444,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1073,
+    "repeats": 32,
+    "window_ticks": 176
+   }
+  },
+  "dmavid_on_read_32_mpe1": {
+   "derived": {},
+   "elapsed_us": 1187,
+   "id": 83886452,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1893,
+    "repeats": 32,
+    "window_ticks": 240
+   }
+  },
+  "dmavid_on_read_3_mpe1": {
+   "derived": {},
+   "elapsed_us": 1213,
+   "id": 83886445,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1172,
+    "repeats": 32,
+    "window_ticks": 176
+   }
+  },
+  "dmavid_on_read_48_mpe1": {
+   "derived": {},
+   "elapsed_us": 948,
+   "id": 83886453,
+   "status": "ok",
+   "values": {
+    "active_ticks": 3616,
+    "repeats": 32,
+    "window_ticks": 272
+   }
+  },
+  "dmavid_on_read_4_mpe1": {
+   "derived": {},
+   "elapsed_us": 994,
+   "id": 83886446,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1174,
+    "repeats": 32,
+    "window_ticks": 176
+   }
+  },
+  "dmavid_on_read_64_mpe1": {
+   "derived": {},
+   "elapsed_us": 1144,
+   "id": 83886454,
+   "status": "ok",
+   "values": {
+    "active_ticks": 3996,
+    "repeats": 32,
+    "window_ticks": 304
+   }
+  },
+  "dmavid_on_read_6_mpe1": {
+   "derived": {},
+   "elapsed_us": 1073,
+   "id": 83886447,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1227,
+    "repeats": 32,
+    "window_ticks": 192
+   }
+  },
+  "dmavid_on_read_8_mpe1": {
+   "derived": {},
+   "elapsed_us": 1010,
+   "id": 83886448,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1127,
+    "repeats": 32,
+    "window_ticks": 192
+   }
+  },
+  "dmavid_on_read_96_mpe1": {
+   "derived": {},
+   "elapsed_us": 1199,
+   "id": 83886455,
+   "status": "ok",
+   "values": {
+    "active_ticks": 5620,
+    "repeats": 32,
+    "window_ticks": 368
+   }
+  },
+  "dmavid_on_write_127_mpe1": {
+   "derived": {},
+   "elapsed_us": 1131,
+   "id": 83886470,
+   "status": "ok",
+   "values": {
+    "active_ticks": 7113,
+    "repeats": 32,
+    "window_ticks": 432
+   }
+  },
+  "dmavid_on_write_12_mpe1": {
+   "derived": {},
+   "elapsed_us": 993,
+   "id": 83886463,
+   "status": "ok",
+   "values": {
+    "active_ticks": 872,
+    "repeats": 32,
+    "window_ticks": 192
+   }
+  },
+  "dmavid_on_write_16_mpe1": {
+   "derived": {},
+   "elapsed_us": 977,
+   "id": 83886464,
+   "status": "ok",
+   "values": {
+    "active_ticks": 933,
+    "repeats": 32,
+    "window_ticks": 208
+   }
+  },
+  "dmavid_on_write_1_mpe1": {
+   "derived": {},
+   "elapsed_us": 1281,
+   "id": 83886457,
+   "status": "ok",
+   "values": {
+    "active_ticks": 515,
+    "repeats": 32,
+    "window_ticks": 176
+   }
+  },
+  "dmavid_on_write_24_mpe1": {
+   "derived": {},
+   "elapsed_us": 1047,
+   "id": 83886465,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1158,
+    "repeats": 32,
+    "window_ticks": 224
+   }
+  },
+  "dmavid_on_write_2_mpe1": {
+   "derived": {},
+   "elapsed_us": 1049,
+   "id": 83886458,
+   "status": "ok",
+   "values": {
+    "active_ticks": 512,
+    "repeats": 32,
+    "window_ticks": 176
+   }
+  },
+  "dmavid_on_write_32_mpe1": {
+   "derived": {},
+   "elapsed_us": 986,
+   "id": 83886466,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1355,
+    "repeats": 32,
+    "window_ticks": 240
+   }
+  },
+  "dmavid_on_write_3_mpe1": {
+   "derived": {},
+   "elapsed_us": 978,
+   "id": 83886459,
+   "status": "ok",
+   "values": {
+    "active_ticks": 548,
+    "repeats": 32,
+    "window_ticks": 176
+   }
+  },
+  "dmavid_on_write_48_mpe1": {
+   "derived": {},
+   "elapsed_us": 1150,
+   "id": 83886467,
+   "status": "ok",
+   "values": {
+    "active_ticks": 1941,
+    "repeats": 32,
+    "window_ticks": 272
+   }
+  },
+  "dmavid_on_write_4_mpe1": {
+   "derived": {},
+   "elapsed_us": 1134,
+   "id": 83886460,
+   "status": "ok",
+   "values": {
+    "active_ticks": 586,
+    "repeats": 32,
+    "window_ticks": 176
+   }
+  },
+  "dmavid_on_write_64_mpe1": {
+   "derived": {},
+   "elapsed_us": 1164,
+   "id": 83886468,
+   "status": "ok",
+   "values": {
+    "active_ticks": 2112,
+    "repeats": 32,
+    "window_ticks": 304
+   }
+  },
+  "dmavid_on_write_6_mpe1": {
+   "derived": {},
+   "elapsed_us": 945,
+   "id": 83886461,
+   "status": "ok",
+   "values": {
+    "active_ticks": 613,
+    "repeats": 32,
+    "window_ticks": 192
+   }
+  },
+  "dmavid_on_write_8_mpe1": {
+   "derived": {},
+   "elapsed_us": 1089,
+   "id": 83886462,
+   "status": "ok",
+   "values": {
+    "active_ticks": 679,
+    "repeats": 32,
+    "window_ticks": 192
+   }
+  },
+  "dmavid_on_write_96_mpe1": {
+   "derived": {},
+   "elapsed_us": 1174,
+   "id": 83886469,
+   "status": "ok",
+   "values": {
+    "active_ticks": 4859,
+    "repeats": 32,
+    "window_ticks": 368
+   }
+  }
+ }
+}

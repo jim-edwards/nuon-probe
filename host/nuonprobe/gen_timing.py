@@ -1751,11 +1751,13 @@ def _timed_form(form):
 # is the time the DMA was active.
 DMA_TICK_SAMPLE = "addm r12,r20,r20"
 DMA_TICK_REPEATS = 8
+DMAVID_LENGTHS = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 127)
+DMAVID_REPEATS = 32
 DMA_TICK_LENGTHS = {"main": (1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 127),
                     "other": (1, 2, 4, 8, 16, 32, 64, 128, 255)}
 
 
-def _dma_tick_test(bus, read, longs):
+def _dma_tick_test(bus, read, longs, display_off=False, repeats=DMA_TICK_REPEATS):
     ctl, ptr = ("mdmactl", "mdmacptr") if bus == "main" else ("odmactl", "odmacptr")
     flags = longs << 16 | (DMA_READ if read else 0)
     # an estimate of the time, with room to spare, in 16-tick loops
@@ -1763,6 +1765,15 @@ def _dma_tick_test(bus, read, longs):
     loops = (window + 15) // 16
 
     def body(asm):
+        if display_off:
+            asm.comm_read(COMM_VDG, VID_CTRL, "r23")
+            asm(f"mv_s #${~VIDBUS_OFF_MASK & 0xFFFFFFFF:08X},r24")
+            asm("and r23,r24")
+            asm.comm_write(COMM_VDG, VID_CTRL, "r24")
+            # a couple of lines for the fetch to stop
+            wait = asm.label("off")
+            for line in ("mv_s #4000,r14", f"{wait}:", "sub #1,r14", f"bra ne,{wait},nop"):
+                asm(line)
         if bus == "main":
             # the runner's buffer, in Main Bus SDRAM, both ways
             asm(f"mv_s #${DUMP_PARAMS:08X},r1")
@@ -1774,7 +1785,7 @@ def _dma_tick_test(bus, read, longs):
         for line in (f"mv_s #${DMA_CMD:08X},r17", f"mv_s #${flags:08X},r13", "st_s r13,(r17)",
                      f"mv_s #${DMA_CMD + 4:08X},r15", "st_s r16,(r15)",
                      f"mv_s #${DMA_CMD + 8:08X},r15", f"mv_s #${DMA_INTERNAL:08X},r13",
-                     "st_s r13,(r15)", "mv_s #0,r20", f"mv_s #{DMA_TICK_REPEATS},r22"):
+                     "st_s r13,(r15)", "mv_s #0,r20", f"mv_s #{repeats},r22"):
             asm(line)
         rep, idle, top = asm.label("rep"), asm.label("idle"), asm.label("tick")
         asm(f"{rep}:")
@@ -1789,14 +1800,76 @@ def _dma_tick_test(bus, read, longs):
         for line in ("sub #1,r22", f"bra ne,{rep},nop"):
             asm(line)
         _dma_wait(asm, ctl)
+        if display_off:
+            asm.comm_write(COMM_VDG, VID_CTRL, "r23")
         asm("mv_s #RESULTS,r1")
         asm("st_s r20,(r1)")
         asm("add #4,r1")
-        asm(f"mv_s #{DMA_TICK_REPEATS},r13")
+        asm(f"mv_s #{repeats},r13")
         asm("st_s r13,(r1)")
         asm("add #4,r1")
         asm(f"mv_s #{loops * 16},r13")
         asm("st_s r13,(r1)")
+    return body
+
+
+# dmaplace_*: Main Bus transfers timed one at a time as dmatick's, each
+# from another place in the line: before each one a wait of 0 to 31 turns
+# of a short loop, so that they do not all start at one place in the
+# display's round (dmatick's sampling loop is a whole number of rounds
+# long).  Each value is the transfer's active ticks (31-22), the line
+# after it (21-12) and the pixel counter before it (11-0).
+DMAPLACE_LENGTHS = (1, 4, 8, 16, 32, 48, 64, 127)
+DMAPLACE_REPEATS = 64
+
+
+def dmaplace_value_names():
+    return [f"t{i}" for i in range(DMAPLACE_REPEATS)]
+
+
+def _dma_place_test(read, longs):
+    flags = longs << 16 | (DMA_READ if read else 0)
+    window = 40 + 4 * longs + 160
+    loops = (window + 15) // 16
+
+    def body(asm):
+        # the runner's buffer, in Main Bus SDRAM, both ways
+        asm(f"mv_s #${DUMP_PARAMS:08X},r1")
+        asm("ld_s (r1),r16")
+        asm("nop")
+        for line in (f"mv_s #${DMA_CMD:08X},r17", f"mv_s #${flags:08X},r13", "st_s r13,(r17)",
+                     f"mv_s #${DMA_CMD + 4:08X},r15", "st_s r16,(r15)",
+                     f"mv_s #${DMA_CMD + 8:08X},r15", f"mv_s #${DMA_INTERNAL:08X},r13",
+                     "st_s r13,(r15)", "mv_s #RESULTS,r2", f"mv_s #{DMAPLACE_REPEATS},r22"):
+            asm(line)
+        # start on line 30 to 199 of a field, so that all the transfers
+        # (about 8 lines' worth) are in the picture
+        wait, field = asm.label("pic"), asm.label("field")
+        asm(f"{wait}:")
+        asm.comm_read(COMM_VDG, VID_VCNT, "r21")
+        for line in ("copy r21,r14", "cmp #263,r14", f"bra lt,{field},nop", "sub #263,r14",
+                     f"{field}:", "cmp #30,r14", f"bra lt,{wait},nop", "cmp #200,r14",
+                     f"bra ge,{wait},nop"):
+            asm(line)
+        rep, idle, delay, top = asm.label("rep"), asm.label("idle"), asm.label("delay"), asm.label("tick")
+        asm(f"{rep}:")
+        _dma_wait(asm, "mdmactl")
+        for line in (f"{idle}:", "ld_s mdmactl,r13", "nop", "and #$F,r13", f"bra ne,{idle},nop",
+                     "copy r22,r11", "and #31,r11", "add #1,r11",
+                     f"{delay}:", "sub #1,r11", f"bra ne,{delay},nop"):
+            asm(line)
+        asm.comm_read(COMM_VDG, VID_HCNT, "r10")
+        for line in ("mv_s #0,r20", "mv_s #0,r12", "mv_s #0,r13", f"st_s #{loops},rc0",
+                     "st_s r17,mdmacptr", f"{top}:"):
+            asm(line)
+        for i in range(16):
+            extra = {12: "|dec rc0", 13: f"|bra c0ne,{top}"}.get(i, "")
+            _packet(asm, f"ld_s mdmactl,r13|and #$F,r13,r12|{DMA_TICK_SAMPLE}{extra}")
+        _dma_wait(asm, "mdmactl")
+        asm.comm_read(COMM_VDG, VID_VCNT, "r21")
+        for line in ("asl #22,r20", "asl #12,r21", "or r21,r20", "or r10,r20",
+                     "st_s r20,(r2)", "add #4,r2", "sub #1,r22", f"bra ne,{rep},nop"):
+            asm(line)
     return body
 
 
@@ -2002,7 +2075,7 @@ def _bdu_test(k, cbp, intra):
 
 
 def generate_t5_extra():
-    asm, tests = "", []
+    asm, tests, dmavid = "", [], []
     for bus in ("main", "other"):
         for read in (True, False):
             for longs in DMA_TICK_LENGTHS[bus]:
@@ -2013,6 +2086,27 @@ def generate_t5_extra():
                               "mpe": 1, "entry": entry, "kind": "functional", "risk": 5,
                               "values": ["active_ticks", "repeats", "window_ticks"],
                               "params": {"bus": bus, "read": read, "longs": longs}})
+    # dmavid: Main Bus transfers timed as dmatick's, 32 of each, with the
+    # display off and on in one run: the display's fetches hold DMA up
+    for display in ("on", "off"):
+        for read in (True, False):
+            for longs in DMAVID_LENGTHS:
+                name = f"dmavid_{display}_{'read' if read else 'write'}_{longs}"
+                entry = f"_t5_{name}"
+                asm += test_block(entry, _dma_tick_test("main", read, longs, display == "off", DMAVID_REPEATS))
+                dmavid.append({"name": f"{name}_mpe1", "group": 5, "mpe": 1, "entry": entry,
+                               "kind": "functional", "risk": 5,
+                               "values": ["active_ticks", "repeats", "window_ticks"],
+                               "params": {"bus": "main", "read": read, "longs": longs,
+                                          "display": display}})
+    for read in (True, False):
+        for longs in DMAPLACE_LENGTHS:
+            name = f"dmaplace_{'read' if read else 'write'}_{longs}"
+            entry = f"_t5_{name}"
+            asm += test_block(entry, _dma_place_test(read, longs))
+            dmavid.append({"name": f"{name}_mpe1", "group": 5, "mpe": 1, "entry": entry,
+                           "kind": "functional", "risk": 5, "values": dmaplace_value_names(),
+                           "params": {"bus": "main", "read": read, "longs": longs}})
     for name, ptype, xlen, ylen, vertical, direct in PIX_TICK_TESTS:
         for read in ((False,) if direct else (True, False)):
             full = f"pixtick_{name}_{'read' if read else 'write'}"
@@ -2032,6 +2126,9 @@ def generate_t5_extra():
                       "entry": entry, "kind": "functional", "risk": 5, "values": BDU_VALUES,
                       "params": {"k": k, "cbp": cbp, "intra": intra},
                       "partner_mpe": 1, "partner_entry": f"_t5_bdufeed_{name}"})
+    # after the others, so their ids stay as they were
+    for t in dmavid:
+        tests.append({"id": 0x100 + len(tests), **t})
     return asm, tests
 
 
