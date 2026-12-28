@@ -1091,6 +1091,65 @@ def _vidhold_test(index, part):
     return body
 
 
+# vidk_*: runs of k misses at stride 128 from 128 places 7 ticks apart,
+# as vidsweep's, which visits every place in the display's round of 64
+# twice: a map of each run's time by where it starts.  The difference
+# between runs of k and k - 1 from one place is the time of the run's
+# k-th miss.  Each test has two run lengths that add up to 17.
+VIDK_PAIRS = tuple((k, 17 - k) for k in range(1, 9))
+VIDK_BASE = 0x40600000
+
+
+def vidk_value_names(ks):
+    return [f"k{k}s{i}" for k in ks for i in range(VIDSWEEP_STEPS)]
+
+
+def _vidk_test(ks):
+    stride = 128
+    _in_sdram(VIDK_BASE + VIDSWEEP_STEPS * sum(ks) * stride)
+    start = 1000
+
+    def body(asm):
+        for count in (384, 192):
+            clean = asm.label("clean")
+            for line in (f"mv_s #${VIDSWEEP_CLEAN:08X},r19", f"mv_s #{count},r17", f"{clean}:",
+                         "ld_s (r19),r21", "add #32,r19", "sub #1,r17", f"bra ne,{clean},nop"):
+                asm(line)
+        asm(f"mv_s #${VIDK_BASE:08X},r19")
+        asm(f"mv_s #${MISSGAP_VALS:08X},r16")
+        for k in ks:
+            asm(f"mv_s #{start},r18")
+            asm(f"mv_s #{VIDSWEEP_STEPS},r17")
+            step = asm.label("step")
+            asm(f"{step}:")
+            spin = asm.label("spin")
+            asm(f"{spin}:")
+            asm.comm_read(COMM_VDG, VID_HCNT, "r13")
+            wrap = asm.label("wrap")
+            for line in ("copy r13,r14", "sub r18,r14", f"bra ge,{wrap},nop", "add #3432,r14",
+                         f"{wrap}:", f"cmp #{VIDMAP_WINDOW},r14", f"bra ge,{spin},nop"):
+                asm(line)
+            for _ in range(k):
+                asm("ld_s (r19),r21")
+                asm(f"add #{stride},r19")
+            asm("nop")
+            asm.comm_read(COMM_VDG, VID_HCNT, "r10")
+            asm.comm_read(COMM_VDG, VID_VCNT, "r12")
+            pos = asm.label("pos")
+            for line in ("sub r13,r10", f"bra ge,{pos},nop", "add #3432,r10", f"{pos}:",
+                         "asl #22,r10", "asl #12,r12", "or r12,r10", "or r13,r10",
+                         "st_s r10,(r16)", "add #4,r16",
+                         f"add #{VIDSWEEP_STEP},r18", "sub #1,r17", f"bra ne,{step},nop"):
+                asm(line)
+        copy = asm.label("copy")
+        n = len(vidk_value_names(ks))
+        for line in (f"mv_s #${MISSGAP_VALS:08X},r15", "mv_s #RESULTS,r1", f"mv_s #{n},r14",
+                     f"{copy}:", "ld_s (r15),r13", "nop", "st_s r13,(r1)", "add #4,r15",
+                     "add #4,r1", "sub #1,r14", f"bra ne,{copy},nop"):
+            asm(line)
+    return body
+
+
 # Disc 1.14: SDRAM rows. With the display off (as vidbus_off), MPE 0 loads
 # fresh lines in a row at a stride from 32 bytes to 4 KB, 32 misses each:
 # a miss in the row the last one opened is quicker. Then two streams far
@@ -1584,6 +1643,13 @@ def generate_t4_extra():
         missgap_tests.append({"id": 0x47D + i, "name": f"vidhold_{part}_mpe0", "group": 4,
                               "mpe": 0, "entry": entry, "kind": "functional", "risk": 4,
                               "values": vidhold_value_names(), "params": {"part": part}})
+    for i, ks in enumerate(VIDK_PAIRS):
+        name = "vidk_" + "_".join(map(str, ks))
+        entry = f"_t4_{name}"
+        asm += test_block(entry, _vidk_test(ks))
+        missgap_tests.append({"id": 0x4E0 + i, "name": f"{name}_mpe0", "group": 4,
+                              "mpe": 0, "entry": entry, "kind": "functional", "risk": 4,
+                              "values": vidk_value_names(ks), "params": {"k": list(ks)}})
     tests = [{"id": 0x400, "name": "store_policy_mpe0", "group": 4, "mpe": 0,
               "entry": "_t4_store_policy", "kind": "functional", "risk": 4,
               "values": POLICY_VALUES},
