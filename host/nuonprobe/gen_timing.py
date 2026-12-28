@@ -805,6 +805,216 @@ def _vidmap_test(index, part):
     return body
 
 
+# vidsweep_*: a sweep of 16 misses at a stride, `ld_s` and `add` as the
+# bench's sweeps are, timed from a place in the line on, as vidmap's
+# single misses are: does a stream of misses lock into one place in the
+# display's round, as MAME's do, or not?  Each step's lines are fresh; the
+# cache is filled with clean lines first, so no miss writes a line back.
+# The steps start 7 ticks apart, which visits every place in a round of 64.
+VIDSWEEP_STEPS = 128
+VIDSWEEP_STEP = 7
+VIDSWEEP_MISSES = 16
+VIDSWEEP_PARTS = ("on_s32", "on_s128", "on_s256", "off_s128")
+VIDSWEEP_BASE = 0x40600000
+VIDSWEEP_CLEAN = 0x40780000
+
+
+def vidsweep_value_names():
+    return [f"s{i}" for i in range(VIDSWEEP_STEPS)]
+
+
+def _vidsweep_test(index, part):
+    off = part.startswith("off")
+    stride = int(part.split("_s")[1])
+    base = VIDSWEEP_BASE
+    _in_sdram(base + VIDSWEEP_STEPS * VIDSWEEP_MISSES * stride)
+    _in_sdram(VIDSWEEP_CLEAN + 0x1800)
+    # 1000 ticks from the line's start: the steady part of the picture
+    start = 1000
+
+    def body(asm):
+        if off:
+            asm.comm_read(COMM_VDG, VID_CTRL, "r23")
+            asm(f"mv_s #${~VIDBUS_OFF_MASK & 0xFFFFFFFF:08X},r24")
+            asm("and r23,r24")
+            asm.comm_write(COMM_VDG, VID_CTRL, "r24")
+        # three clean lines in every set, twice over
+        clean = asm.label("clean")
+        for line in (f"mv_s #${VIDSWEEP_CLEAN:08X},r19", "mv_s #384,r17", f"{clean}:",
+                     "ld_s (r19),r21", "add #32,r19", "sub #1,r17", f"bra ne,{clean},nop"):
+            asm(line)
+        clean2 = asm.label("clean2")
+        for line in (f"mv_s #${VIDSWEEP_CLEAN:08X},r19", "mv_s #192,r17", f"{clean2}:",
+                     "ld_s (r19),r21", "add #32,r19", "sub #1,r17", f"bra ne,{clean2},nop"):
+            asm(line)
+        asm(f"mv_s #${base:08X},r19")
+        asm(f"mv_s #${MISSGAP_VALS:08X},r16")
+        asm(f"mv_s #{start},r18")
+        asm(f"mv_s #{VIDSWEEP_STEPS},r17")
+        step = asm.label("step")
+        asm(f"{step}:")
+        spin = asm.label("spin")
+        asm(f"{spin}:")
+        asm.comm_read(COMM_VDG, VID_HCNT, "r13")
+        wrap = asm.label("wrap")
+        for line in ("copy r13,r14", "sub r18,r14", f"bra ge,{wrap},nop", "add #3432,r14",
+                     f"{wrap}:", f"cmp #{VIDMAP_WINDOW},r14", f"bra ge,{spin},nop"):
+            asm(line)
+        for _ in range(VIDSWEEP_MISSES):
+            asm("ld_s (r19),r21")
+            asm(f"add #{stride},r19")
+        asm("nop")
+        asm.comm_read(COMM_VDG, VID_HCNT, "r10")
+        asm.comm_read(COMM_VDG, VID_VCNT, "r12")
+        pos = asm.label("pos")
+        for line in ("sub r13,r10", f"bra ge,{pos},nop", "add #3432,r10", f"{pos}:",
+                     "asl #22,r10", "asl #12,r12", "or r12,r10", "or r13,r10",
+                     "st_s r10,(r16)", "add #4,r16",
+                     f"add #{VIDSWEEP_STEP},r18", "sub #1,r17", f"bra ne,{step},nop"):
+            asm(line)
+        if off:
+            asm.comm_write(COMM_VDG, VID_CTRL, "r23")
+        copy = asm.label("copy")
+        n = len(vidsweep_value_names())
+        for line in (f"mv_s #${MISSGAP_VALS:08X},r15", "mv_s #RESULTS,r1", f"mv_s #{n},r14",
+                     f"{copy}:", "ld_s (r15),r13", "nop", "st_s r13,(r1)", "add #4,r15",
+                     "add #4,r1", "sub #1,r14", f"bra ne,{copy},nop"):
+            asm(line)
+    return body
+
+
+# vidrun_*: runs of 1 to 16 misses at a stride from 16 places 4 ticks
+# apart: the difference between runs of k and k + 1 from one place is the
+# time of the run's last miss.  Value i is the run of 1 + i // 16 misses
+# from place i % 16.  Two tests at stride 128 on different lines show
+# whether the same run takes the same time.
+VIDRUN_PLACES = 16
+VIDRUN_PLACE_STEP = 4
+VIDRUN_MAX = 16
+VIDRUN_PARTS = ("s128a", "s128b", "s32a")
+VIDRUN_BASE = 0x40680000
+
+
+def vidrun_value_names():
+    return [f"k{1 + i // VIDRUN_PLACES}p{i % VIDRUN_PLACES}" for i in range(VIDRUN_PLACES * VIDRUN_MAX)]
+
+
+def _vidrun_test(index, part):
+    stride = int(part[1:-1])
+    base = VIDRUN_BASE + index * 0x40000
+    total = VIDRUN_PLACES * sum(range(1, VIDRUN_MAX + 1)) * stride
+    _in_sdram(base + total)
+    start = 1000
+
+    def body(asm):
+        for count in (384, 192):
+            clean = asm.label("clean")
+            for line in (f"mv_s #${VIDSWEEP_CLEAN:08X},r19", f"mv_s #{count},r17", f"{clean}:",
+                         "ld_s (r19),r21", "add #32,r19", "sub #1,r17", f"bra ne,{clean},nop"):
+                asm(line)
+        asm(f"mv_s #${base:08X},r19")
+        asm(f"mv_s #${MISSGAP_VALS:08X},r16")
+        for k in range(1, VIDRUN_MAX + 1):
+            asm(f"mv_s #{start},r18")
+            asm(f"mv_s #{VIDRUN_PLACES},r17")
+            step = asm.label("step")
+            asm(f"{step}:")
+            spin = asm.label("spin")
+            asm(f"{spin}:")
+            asm.comm_read(COMM_VDG, VID_HCNT, "r13")
+            wrap = asm.label("wrap")
+            for line in ("copy r13,r14", "sub r18,r14", f"bra ge,{wrap},nop", "add #3432,r14",
+                         f"{wrap}:", f"cmp #{VIDMAP_WINDOW},r14", f"bra ge,{spin},nop"):
+                asm(line)
+            for _ in range(k):
+                asm("ld_s (r19),r21")
+                asm(f"add #{stride},r19")
+            asm("nop")
+            asm.comm_read(COMM_VDG, VID_HCNT, "r10")
+            asm.comm_read(COMM_VDG, VID_VCNT, "r12")
+            pos = asm.label("pos")
+            for line in ("sub r13,r10", f"bra ge,{pos},nop", "add #3432,r10", f"{pos}:",
+                         "asl #22,r10", "asl #12,r12", "or r12,r10", "or r13,r10",
+                         "st_s r10,(r16)", "add #4,r16",
+                         f"add #{VIDRUN_PLACE_STEP},r18", "sub #1,r17", f"bra ne,{step},nop"):
+                asm(line)
+        copy = asm.label("copy")
+        n = len(vidrun_value_names())
+        for line in (f"mv_s #${MISSGAP_VALS:08X},r15", "mv_s #RESULTS,r1", f"mv_s #{n},r14",
+                     f"{copy}:", "ld_s (r15),r13", "nop", "st_s r13,(r1)", "add #4,r15",
+                     "add #4,r1", "sub #1,r14", f"bra ne,{copy},nop"):
+            asm(line)
+    return body
+
+
+# vidgap: runs of 12 misses at stride 128, in a loop with 0 to 15 nops,
+# 16 runs each, from places 4 ticks apart.  The gap moves where in the
+# display's 16-tick round each miss of a run starts: a hold that goes only
+# by that place shows as a run time that goes by the gap.  Value i is gap
+# i // 16, place i % 16.
+VIDGAP_MISSES = 12
+VIDGAP_GAPS = 16
+VIDGAP_BASE = 0x40740000
+
+
+def vidgap_value_names():
+    return [f"g{i // VIDRUN_PLACES}p{i % VIDRUN_PLACES}" for i in range(VIDRUN_PLACES * VIDGAP_GAPS)]
+
+
+def _vidgap_test():
+    stride = 128
+    base = VIDGAP_BASE
+    _in_sdram(base + VIDRUN_PLACES * VIDGAP_GAPS * VIDGAP_MISSES * stride)
+    start = 1000
+
+    def body(asm):
+        for count in (384, 192):
+            clean = asm.label("clean")
+            for line in (f"mv_s #${VIDSWEEP_CLEAN:08X},r19", f"mv_s #{count},r17", f"{clean}:",
+                         "ld_s (r19),r21", "add #32,r19", "sub #1,r17", f"bra ne,{clean},nop"):
+                asm(line)
+        asm(f"mv_s #${base:08X},r19")
+        asm(f"mv_s #${MISSGAP_VALS:08X},r16")
+        for gap in range(VIDGAP_GAPS):
+            asm(f"mv_s #{start},r18")
+            asm(f"mv_s #{VIDRUN_PLACES},r17")
+            step = asm.label("step")
+            asm(f"{step}:")
+            spin = asm.label("spin")
+            asm(f"{spin}:")
+            asm.comm_read(COMM_VDG, VID_HCNT, "r13")
+            wrap = asm.label("wrap")
+            for line in ("copy r13,r14", "sub r18,r14", f"bra ge,{wrap},nop", "add #3432,r14",
+                         f"{wrap}:", f"cmp #{VIDMAP_WINDOW},r14", f"bra ge,{spin},nop"):
+                asm(line)
+            # a loop, to fit instruction RAM: its sub and branch add to every gap
+            run = asm.label("run")
+            asm(f"mv_s #{VIDGAP_MISSES},r11")
+            asm(f"{run}:")
+            asm("ld_s (r19),r21")
+            asm(f"add #{stride},r19")
+            for _ in range(gap):
+                asm("nop")
+            asm("sub #1,r11")
+            asm(f"bra ne,{run},nop")
+            asm("nop")
+            asm.comm_read(COMM_VDG, VID_HCNT, "r10")
+            asm.comm_read(COMM_VDG, VID_VCNT, "r12")
+            pos = asm.label("pos")
+            for line in ("sub r13,r10", f"bra ge,{pos},nop", "add #3432,r10", f"{pos}:",
+                         "asl #22,r10", "asl #12,r12", "or r12,r10", "or r13,r10",
+                         "st_s r10,(r16)", "add #4,r16",
+                         f"add #{VIDRUN_PLACE_STEP},r18", "sub #1,r17", f"bra ne,{step},nop"):
+                asm(line)
+        copy = asm.label("copy")
+        n = len(vidgap_value_names())
+        for line in (f"mv_s #${MISSGAP_VALS:08X},r15", "mv_s #RESULTS,r1", f"mv_s #{n},r14",
+                     f"{copy}:", "ld_s (r15),r13", "nop", "st_s r13,(r1)", "add #4,r15",
+                     "add #4,r1", "sub #1,r14", f"bra ne,{copy},nop"):
+            asm(line)
+    return body
+
+
 # Disc 1.14: SDRAM rows. With the display off (as vidbus_off), MPE 0 loads
 # fresh lines in a row at a stride from 32 bytes to 4 KB, 32 misses each:
 # a miss in the row the last one opened is quicker. Then two streams far
@@ -1276,6 +1486,22 @@ def generate_t4_extra():
         missgap_tests.append({"id": 0x460 + i, "name": f"{name}_mpe0", "group": 4,
                               "mpe": 0, "entry": entry, "kind": "functional", "risk": 4,
                               "values": vidmap_value_names(), "params": {"part": part}})
+    for i, part in enumerate(VIDSWEEP_PARTS):
+        entry = f"_t4_vidsweep_{part}"
+        asm += test_block(entry, _vidsweep_test(i, part))
+        missgap_tests.append({"id": 0x470 + i, "name": f"vidsweep_{part}_mpe0", "group": 4,
+                              "mpe": 0, "entry": entry, "kind": "functional", "risk": 4,
+                              "values": vidsweep_value_names(), "params": {"part": part}})
+    for i, part in enumerate(VIDRUN_PARTS):
+        entry = f"_t4_vidrun_{part}"
+        asm += test_block(entry, _vidrun_test(i, part))
+        missgap_tests.append({"id": 0x478 + i, "name": f"vidrun_{part}_mpe0", "group": 4,
+                              "mpe": 0, "entry": entry, "kind": "functional", "risk": 4,
+                              "values": vidrun_value_names(), "params": {"part": part}})
+    asm += test_block("_t4_vidgap", _vidgap_test())
+    missgap_tests.append({"id": 0x47C, "name": "vidgap_s128_mpe0", "group": 4,
+                          "mpe": 0, "entry": "_t4_vidgap", "kind": "functional", "risk": 4,
+                          "values": vidgap_value_names()})
     tests = [{"id": 0x400, "name": "store_policy_mpe0", "group": 4, "mpe": 0,
               "entry": "_t4_store_policy", "kind": "functional", "risk": 4,
               "values": POLICY_VALUES},
