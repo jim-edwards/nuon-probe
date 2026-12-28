@@ -54,6 +54,7 @@ collected on the MAME fork's wiki:
 | `suite/` | test definitions (`*.toml`) and the timing form lists (`forms/`) |
 | `host/nuonprobe` | generators, decoders, results, the command line |
 | `host/tests` | the tests (`make check`) |
+| `tools/n501-firmware` | unpacks the N501's firmware (update disc or flash image) into files |
 | `docs/` | the proposal, plans, and how-tos |
 
 ## License
