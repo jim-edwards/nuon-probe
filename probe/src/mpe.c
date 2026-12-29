@@ -22,6 +22,7 @@
 #define DTRAM_SIZE 4096
 #define DONE_ADDR  (DTRAM_BASE + DTRAM_SIZE - 4)
 #define DONE_MAGIC 0x444F4E45
+#define MPECTL     0x20500000
 #define EXCEPSRC   0x20500010
 #define EXCEPCLR   0x20500020
 #define PCFETCH    0x20500050
@@ -91,13 +92,28 @@ static u32 *alloc_dump_buf(int pool)
     return 0;
 }
 
+u32 mpe_setup_mpectl[MPECTL_STEPS][3];
+
+/* Not MPE 3's: run 44 hung the player with that, the probe asking the BIOS
+   for its own MPE's register. */
+static void note_mpectl(int step)
+{
+    int n;
+
+    for (n = 0; n < 3; n++)
+        mpe_setup_mpectl[step][n] = _MPEReadRegister(n, (void *)MPECTL);
+}
+
 void mpe_setup(void)
 {
     int n;
 
+    note_mpectl(0);
     _MediaShutdownMPE();
+    note_mpectl(1);
     for (n = 0; n < 3; n++)
         owned[n] = _MPEAllocSpecific(n) == n;
+    note_mpectl(2);
 
     done_buf = _MemAlloc(128, 128, kMemSDRAM);
     values_buf = _MemAlloc(DTRAM_SIZE + 128, 128, kMemSDRAM);
@@ -318,4 +334,46 @@ static int run_on_mpe(const suite_entry *t, u32 *values, int max_values, u32 tim
             values[i] = values_buf[i];
     }
     return ST_OK;
+}
+
+/* MPE 1's mpectl after each step the runner takes to run a test on it,
+   starting with it as the last test left it; the constants test is run. */
+extern char t_constants[], t_constants_end[];
+
+int mpe_mpectl_steps(u32 *values)
+{
+    int k = 0, m = 1;
+    u32 t0;
+
+#define NOTE() (values[k++] = _MPEReadRegister(m, (void *)MPECTL))
+    if (!owned[m])
+        return 0;
+    NOTE();
+    _MPEStop(m);
+    NOTE();
+    _MPEWriteRegister(m, (void *)MPECTL, 0x440);
+    NOTE();
+    _MPEWriteRegister(m, (void *)INTEN1, 0);
+    _MPEWriteRegister(m, (void *)INTCLR, 0xFFFFFFFF);
+    _MPEWriteRegister(m, (void *)INTCTL, 0x88);
+    _MPEWriteRegister(m, (void *)INTCTL, 0x11);
+    _MPEWriteRegister(m, (void *)EXCEPCLR, 0x1FFF);
+    _MPEReadRegister(m, (void *)COMMRECV3);
+    NOTE();
+    _MPELoad(m, (void *)DTRAM_BASE, zeros, DTRAM_SIZE);
+    NOTE();
+    _MPELoad(m, (void *)DUMP_PARAMS, dump_params, sizeof dump_params);
+    NOTE();
+    _MPELoad(m, (void *)IRAM_BASE, t_constants, t_constants_end - t_constants);
+    NOTE();
+    _MPERun(m, (void *)IRAM_BASE);
+    NOTE();
+    t0 = now_us();
+    while (read_done(m) != DONE_MAGIC && now_us() - t0 < 100000)
+        ;
+    NOTE();
+    quiet(m);
+    NOTE();
+#undef NOTE
+    return k;
 }

@@ -40,6 +40,16 @@ extern u32 current_test_id;
 /* Free MPEs 0-2 for tests (shuts the media MPE down). */
 void mpe_setup(void);
 
+/* MPEs 0-2's mpectl as mpe_setup found them: before it shut the media MPE
+   down, after, and after it took them. */
+#define MPECTL_STEPS 3
+extern u32 mpe_setup_mpectl[MPECTL_STEPS][3];
+
+/* MPE 1's mpectl through running one test on it; returns how many values
+   (MPECTL_RUN_STEPS), or 0 if MPE 1 is not the probe's. */
+#define MPECTL_RUN_STEPS 10
+int mpe_mpectl_steps(u32 *values);
+
 /* Give the MPEs and memory mpe_setup took back (the link build). */
 void mpe_finish(void);
 

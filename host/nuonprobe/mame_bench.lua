@@ -27,11 +27,15 @@ local INTEN1 = 0x20500100
 local COMMRECV3 = 0x2050081C
 local DCACHECTL = 0x20500FF8
 local ICACHECTL = 0x20500FFC
+local EXCEPHALTEN = 0x20500030
 local MPE_GO = 0x2
 local MPE_GO_CLR = 0x1
 -- vidCtrl as the probe's runner has it on the player (vidbus_on read
 -- it): the main channel on
 local MONITOR_VIDCTRL = 0x182
+-- the video timing the BIOS sets (MAME's BIOS boot sets the same):
+-- vidHlen, vidVlen, vidBlen, vidAline and vidAlen
+local BIOS_VIDEO_TIMING = { [0x088] = 3432, [0x090] = 525, [0x100] = 536, [0x114] = 23, [0x118] = 239 }
 -- The main channel's DMA registers 8 and 9 as the probe's runner sets
 -- them up (read from MAME running the probe): a frame map 720 wide in
 -- clusters, two map lines a field line, the 2-tap filter; register 9's
@@ -52,6 +56,8 @@ end
 local function stop_all()
 	for m = 0, 3 do
 		space(m):write_u32(MPECTL, MPE_GO_CLR)
+		-- the BIOS has every exception halt the MPE
+		space(m):write_u32(EXCEPHALTEN, 0xffffffff)
 	end
 	-- MPE 0's caches as the player's BIOS leaves them (run 12's config_mpe0)
 	space(0):write_u32(DCACHECTL, 0x211)
@@ -64,7 +70,11 @@ local function stop_all()
 	-- which sets how often the display fetches.
 	for name, index in pairs(manager.machine.devices[":nuon"].items) do
 		if name:match("m_io$") then
-			emu.item(index):write(0, MONITOR_VIDCTRL)
+			local item = emu.item(index)
+			item:write(0, MONITOR_VIDCTRL)
+			for reg, value in pairs(BIOS_VIDEO_TIMING) do
+				item:write(reg, value)
+			end
 		elseif name:match("m_dmac_channel$") then
 			local item = emu.item(index)
 			for reg, value in pairs(PROBE_CHANNEL) do

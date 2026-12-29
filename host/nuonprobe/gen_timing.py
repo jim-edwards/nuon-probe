@@ -41,17 +41,18 @@ class Asm:
     def __call__(self, line):
         self.lines.append(line if line.endswith(":") else "\t" + line)
 
-    def comm_read(self, target, reg, dst):
+    def comm_read(self, target, reg, dst, retry=True):
         """Read a register of a Communication Bus device into dst, or -1
         (NO_REPLY) if no reply comes. A packet already waiting is dropped
         first, and a reply from anyone but the target is dropped too, so a
         late or stray packet cannot shift later reads. The retry bit is set
-        so a busy device does not turn into a failed send."""
+        so a busy device does not turn into a failed send; without retry a
+        unit that takes no packets fails the send at once."""
         drain, send, tx, rx, got, take, end = (
             self.label(s) for s in ("drain", "send", "tx", "rx", "got", "take", "end"))
         for line in (f"{drain}:", "ld_s commctl,r8", "nop", "btst #31,r8", f"bra eq,{send},nop",
                      "ld_v commrecv,v1", f"bra {drain},nop",
-                     f"{send}:", f"st_s #${target | 1 << 13:04X},commctl",
+                     f"{send}:", f"st_s #${target | (1 << 13 if retry else 0):04X},commctl",
                      f"mv_s #${reg:04X},r4", "mv_s #0,r5", "mv_s #0,r6", "mv_s #0,r7",
                      "st_v v1,commxmit",
                      f"{tx}:", "ld_s commctl,r8", "nop", "btst #15,r8", f"bra ne,{tx},nop",
@@ -3605,6 +3606,111 @@ def generate_t9(cap=None):
     return header("T9: dumps") + "".join(blocks), tests
 
 
+# T0: boot details ----------------------------------------------------------
+
+# mpectl_*: the MPE's own mpectl, and whether bits 7 (daWrBrkEn) and 11
+# (intToHost), which MPEs 1 and 2 read set on the player, clear and stay
+# clear: read; write 0x440 (both clears) and read; wait and read again.
+MPECTL_ADDR, EXCEPHALTEN_ADDR = 0x20500000, 0x20500030
+MPECTL_WAIT = 2000
+
+
+def mpectl_value_names():
+    return ["mpectl", "excephalten", "after_clear", "later"]
+
+
+def _mpectl_test():
+    def body(asm):
+        asm(f"mv_s #${MPECTL_ADDR:08X},r2")
+        asm("ld_s (r2),r10")
+        asm("nop")
+        asm.store("r10", 0)
+        asm(f"mv_s #${EXCEPHALTEN_ADDR:08X},r3")
+        asm("ld_s (r3),r10")
+        asm("nop")
+        asm.store("r10", 1)
+        asm("mv_s #$440,r10")
+        asm("st_s r10,(r2)")
+        asm("nop")
+        asm("ld_s (r2),r10")
+        asm("nop")
+        asm.store("r10", 2)
+        asm.loop(MPECTL_WAIT)
+        asm("ld_s (r2),r10")
+        asm("nop")
+        asm.store("r10", 3)
+    return body
+
+
+# cachectl_*: MPEs 1 and 2 have no caches, and read 0 in dcachectl and
+# icachectl; whether a write sticks: read both, write MPE 0's values, read,
+# write 0, read.
+DCACHECTL_ADDR, ICACHECTL_ADDR = 0x20500FF8, 0x20500FFC
+
+
+def cachectl_value_names():
+    return [f"{r}_{s}" for s in ("before", "written", "cleared") for r in ("dcachectl", "icachectl")]
+
+
+def _cachectl_test():
+    def body(asm):
+        asm(f"mv_s #${DCACHECTL_ADDR:08X},r2")
+        asm(f"mv_s #${ICACHECTL_ADDR:08X},r3")
+        for i, values in enumerate((None, (0x211, 0x32), (0, 0))):
+            if values:
+                dc, ic = values
+                asm(f"mv_s #${dc:X},r10")
+                asm("st_s r10,(r2)")
+                asm(f"mv_s #${ic:X},r10")
+                asm("st_s r10,(r3)")
+                asm("nop")
+            asm("ld_s (r2),r10")
+            asm("nop")
+            asm.store("r10", 2 * i)
+            asm("ld_s (r3),r10")
+            asm("nop")
+            asm.store("r10", 2 * i + 1)
+    return body
+
+
+# host_*: the external host interface's registers over the Communication
+# Bus (unit 72), if it answers; VM Labs' manual has the chip's version in
+# the top byte of the host's interrupt status. No retry: an absent unit
+# fails the send and reads -1.
+COMM_HOST = 72
+HOST_REGS = range(0, 0x40, 4)
+
+
+def host_value_names():
+    return [f"host_{r:02x}" for r in HOST_REGS]
+
+
+def _host_test():
+    def body(asm):
+        for i, reg in enumerate(HOST_REGS):
+            asm.comm_read(COMM_HOST, reg, "r10", retry=False)
+            asm.store("r10", i)
+    return body
+
+
+def generate_t0_boot():
+    asm, tests = header("T0: boot details"), []
+    asm += test_block("_t0_mpectl", _mpectl_test())
+    for m in range(3):
+        tests.append({"id": 0x100 + m, "name": f"mpectl_mpe{m}", "group": 0, "mpe": m,
+                      "entry": "_t0_mpectl", "kind": "identity", "risk": 1,
+                      "values": mpectl_value_names()})
+    asm += test_block("_t0_host", _host_test())
+    tests.append({"id": 0x120, "name": "host_mpe1", "group": 0, "mpe": 1, "entry": "_t0_host",
+                  "kind": "identity", "risk": 2, "values": host_value_names()})
+    asm += test_block("_t0_cachectl", _cachectl_test())
+    for m in (1, 2):
+        tests.append({"id": 0x110 + m, "name": f"cachectl_mpe{m}", "group": 0, "mpe": m,
+                      "entry": "_t0_cachectl", "kind": "identity", "risk": 1,
+                      "values": cachectl_value_names()})
+    return asm, tests
+
+
 def _toml_value(v):
     if isinstance(v, bool):
         return "true" if v else "false"
@@ -3655,7 +3761,8 @@ def main(argv=None):
         write_tests_toml(tests, out / f"{name}.toml")
     for name, gen in (("t6_comm", generate_t6), ("t7_irq", generate_t7),
                       ("t8_functional", generate_t8),
-                      ("t9_dumps", lambda: generate_t9(0x1000 if args.nuance else None))):
+                      ("t9_dumps", lambda: generate_t9(0x1000 if args.nuance else None)),
+                      ("t0_boot", generate_t0_boot)):
         asm, tests = gen()
         (out / f"{name}.s").write_text(asm)
         write_tests_toml(tests, out / f"{name}.toml")

@@ -91,3 +91,13 @@ entry = "_t_video_config"
 kind = "identity"
 risk = 1
 values = ["vid_hlen", "vid_vlen", "vid_blen", "vid_aline", "vid_alen"]
+
+[[test]]
+id = 9
+name = "mpectl_steps"
+group = 0
+mpe = "self"
+entry = "_t_self_mpectl"
+kind = "identity"
+risk = 1
+values = ["boot_mpe0", "boot_mpe1", "boot_mpe2", "media_off_mpe0", "media_off_mpe1", "media_off_mpe2", "taken_mpe0", "taken_mpe1", "taken_mpe2", "mpe1_before", "mpe1_stopped", "mpe1_cleared", "mpe1_quiet", "mpe1_load_data", "mpe1_load_params", "mpe1_load_code", "mpe1_run", "mpe1_halted", "mpe1_after"]

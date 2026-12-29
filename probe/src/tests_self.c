@@ -60,6 +60,18 @@ void t_self_boot_state(u32 *values)
         values[i] = boot_state[i];
 }
 
+/* mpectl: each MPE's through the runner's set-up, then MPE 1's through
+   running a test. */
+void t_self_mpectl(u32 *values)
+{
+    int step, n;
+
+    for (step = 0; step < MPECTL_STEPS; step++)
+        for (n = 0; n < 3; n++)
+            values[step * 3 + n] = mpe_setup_mpectl[step][n];
+    mpe_mpectl_steps(values + MPECTL_STEPS * 3);
+}
+
 void t_self_bios_memory(u32 *values)
 {
     const u32 *tables = (const u32 *)BIOS_TABLES;
