@@ -32,8 +32,12 @@ local MPE_GO_CLR = 0x1
 -- vidCtrl as the probe's runner has it on the player (vidbus_on read
 -- it): the main channel on
 local MONITOR_VIDCTRL = 0x182
--- the main channel's DMA register 9, whose bits 10-7 are its pixel type
-local CHANNEL_FIELD = 9
+-- The main channel's DMA registers 8 and 9 as the probe's runner sets
+-- them up (read from MAME running the probe): a frame map 720 wide in
+-- clusters, two map lines a field line, the 2-tap filter; register 9's
+-- bits 10-7 are the pixel type.
+local CHANNEL_COLUMNS, CHANNEL_FIELD = 8, 9
+local PROBE_CHANNEL = { [CHANNEL_COLUMNS] = 0xF405A, [CHANNEL_FIELD] = 0x22CA07 }
 
 -- the data file gives the dump parameters (dump buffer, its size, pixel
 -- buffer, all in Main Bus SDRAM) and the tests
@@ -56,15 +60,17 @@ local function stop_all()
 	-- in the picture as the player has them, with SDRAM's open row closed
 	-- by the display's fetches. vidCtrl is the VDG's register 0, the
 	-- first of the Aries device's saved m_io.
-	-- The picture's pixel type is the runner's (data.picture_type),
+	-- The picture is the runner's, of its pixel type (data.picture_type),
 	-- which sets how often the display fetches.
 	for name, index in pairs(manager.machine.devices[":nuon"].items) do
 		if name:match("m_io$") then
 			emu.item(index):write(0, MONITOR_VIDCTRL)
 		elseif name:match("m_dmac_channel$") then
 			local item = emu.item(index)
-			local field = item:read(CHANNEL_FIELD)
-			item:write(CHANNEL_FIELD, (field & ~0x780) | (data.picture_type << 7))
+			for reg, value in pairs(PROBE_CHANNEL) do
+				item:write(reg, value)
+			end
+			item:write(CHANNEL_FIELD, (PROBE_CHANNEL[CHANNEL_FIELD] & ~0x780) | (data.picture_type << 7))
 		end
 	end
 end

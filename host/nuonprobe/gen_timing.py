@@ -1903,6 +1903,55 @@ def _dma_place_test(read, longs, bus="main", pixel=None):
     return body
 
 
+# dmaline_*: where in the frame the display holds a long Main Bus read up
+# more, for the hold that comes every 8 lines with a 32-bit picture: 64
+# reads of 127 longs, each at a given tick of one line, from a given line
+# on (the line counter, both fields), timed as dmaplace's are and kept the
+# same way.
+DMALINE_FIRST = tuple(range(0, 525, 64))
+DMALINE_AT = (0x21F + 200, 0x21F + 1400)
+
+
+def _dma_line_test(first, at, longs=127, read=True):
+    flags = longs << 16 | (DMA_READ if read else 0)
+    loops = (40 + 4 * longs + 160 + 15) // 16
+
+    def body(asm):
+        asm(f"mv_s #${DUMP_PARAMS:08X},r1")
+        asm("ld_s (r1),r16")
+        asm("nop")
+        for line in (f"mv_s #${DMA_CMD:08X},r17", f"mv_s #${flags:08X},r13", "st_s r13,(r17)",
+                     f"mv_s #${DMA_CMD + 4:08X},r15", "st_s r16,(r15)",
+                     f"mv_s #${DMA_CMD + 8:08X},r15", f"mv_s #${DMA_INTERNAL:08X},r13",
+                     "st_s r13,(r15)", "mv_s #RESULTS,r2", f"mv_s #{DMAPLACE_REPEATS},r22",
+                     f"mv_s #{first},r23"):
+            asm(line)
+        rep, line_wait, h_wait, top = (asm.label(x) for x in ("rep", "line", "h", "tick"))
+        asm(f"{rep}:")
+        _dma_wait(asm, "mdmactl")
+        # the line (modulo the frame's 525), then the tick
+        asm(f"{line_wait}:")
+        asm.comm_read(COMM_VDG, VID_VCNT, "r21")
+        for line in ("cmp r23,r21", f"bra ne,{line_wait},nop", f"{h_wait}:"):
+            asm(line)
+        asm.comm_read(COMM_VDG, VID_HCNT, "r10")
+        for line in (f"cmp #{at},r10", f"bra lt,{h_wait},nop",
+                     "mv_s #0,r20", "mv_s #0,r12", "mv_s #0,r13", f"st_s #{loops},rc0",
+                     "st_s r17,mdmacptr", f"{top}:"):
+            asm(line)
+        for i in range(16):
+            extra = {12: "|dec rc0", 13: f"|bra c0ne,{top}"}.get(i, "")
+            _packet(asm, f"ld_s mdmactl,r13|and #$F,r13,r12|{DMA_TICK_SAMPLE}{extra}")
+        _dma_wait(asm, "mdmactl")
+        skip = asm.label("wrap")
+        for line in ("asl #22,r20", "copy r23,r21", "asl #12,r21", "or r21,r20", "or r10,r20",
+                     "st_s r20,(r2)", "add #4,r2", "add #1,r23", "cmp #525,r23",
+                     f"bra lt,{skip},nop", "mv_s #0,r23", f"{skip}:",
+                     "sub #1,r22", f"bra ne,{rep},nop"):
+            asm(line)
+    return body
+
+
 # pixel DMA timed as dmatick times linear: (name, pixel type, xlen, ylen,
 # vertical, direct) into a 64-wide map in the runner's pixel buffer
 PIX_TICK_TESTS = (
@@ -2191,6 +2240,22 @@ def generate_t5_extra():
                                "entry": f"_t5_{name}_{rw}_{longs}", "kind": "quiet", "risk": 5,
                                "values": dmaplace_value_names(),
                                "params": {"bus": bus, "read": read, "longs": longs}})
+    for at in DMALINE_AT:
+        for first in DMALINE_FIRST:
+            name = f"dmaline_{at - 0x21F}_{first}"
+            entry = f"_t5_{name}"
+            asm += test_block(entry, _dma_line_test(first, at))
+            dmavid.append({"name": f"{name}_mpe1", "group": 5, "mpe": 1, "entry": entry,
+                           "kind": "functional", "risk": 5, "values": dmaplace_value_names(),
+                           "params": {"first": first, "at": at}})
+    # and writes of 127 longs, in the second field
+    for first in DMALINE_FIRST[4:8]:
+        name = f"dmaline_write_{first}"
+        entry = f"_t5_{name}"
+        asm += test_block(entry, _dma_line_test(first, DMALINE_AT[0], read=False))
+        dmavid.append({"name": f"{name}_mpe1", "group": 5, "mpe": 1, "entry": entry,
+                       "kind": "functional", "risk": 5, "values": dmaplace_value_names(),
+                       "params": {"first": first, "at": DMALINE_AT[0], "read": False}})
     # after the others, so their ids stay as they were
     for t in dmavid:
         tests.append({"id": 0x100 + len(tests), **t})
