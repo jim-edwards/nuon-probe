@@ -3750,6 +3750,62 @@ def _dabreak_test(enable, dabreak, access):
     return body
 
 
+# dmamiss_*: VM Labs' Aries 2 bug list says a data cache miss during a
+# Main Bus DMA can load wrong data, though the right data reaches the cache.
+# MPE 0, in the runner's pixel buffer (Main Bus SDRAM): a line is written
+# by DMA with a pattern; a 64-long DMA (read or write) is started, and
+# after a gap of nops a word of the line is loaded (a miss); when the DMA
+# is done the word is loaded again (a hit), and its neighbour.
+DMAMISS_STAGE, DMAMISS_CMD, DMAMISS_LONG_CMD = 0x20101900, 0x20101800, 0x20101840
+DMAMISS_LONG_LOCAL = 0x20101C00
+DMAMISS_LONGS = 64
+DMAMISS_CASES = [(rw, gap) for rw in ("read", "write") for gap in (0, 4, 16)]
+
+
+def dmamiss_value_names():
+    return ["miss", "hit", "next", "pattern"]
+
+
+def _dmamiss_test(index, rw, gap):
+    def body(asm):
+        for line in (f"mv_s #${DUMP_PARAMS + 8:08X},r1", "ld_s (r1),r18", "nop",
+                     f"add #${0x8000 + index * 0x100:X},r18", "mv_s r18,r19", "add #$1000,r19"):
+            asm(line)
+        pattern = 0xC0000000 | index << 16
+        top = asm.label("fill")
+        for line in (f"mv_s #${DMAMISS_STAGE:08X},r15", f"mv_s #${pattern:08X},r13", "mv_s #16,r14",
+                     f"{top}:", "st_s r13,(r15)", "add #4,r15", "add #1,r13", "sub #1,r14",
+                     f"bra ne,{top},nop"):
+            asm(line)
+        # the line, by DMA
+        for off, value in ((0, 16 << 16), (8, DMAMISS_STAGE)):
+            asm(f"mv_s #${value:08X},r13")
+            asm(f"st_s r13,${DMAMISS_CMD + off:08X}")
+        asm(f"st_s r18,${DMAMISS_CMD + 4:08X}")
+        _policy_dma(asm, DMAMISS_CMD)
+        # the long DMA, left running
+        flags = DMAMISS_LONGS << 16 | (DMA_READ if rw == "read" else 0)
+        for off, value in ((0, flags), (8, DMAMISS_LONG_LOCAL)):
+            asm(f"mv_s #${value:08X},r13")
+            asm(f"st_s r13,${DMAMISS_LONG_CMD + off:08X}")
+        asm(f"st_s r19,${DMAMISS_LONG_CMD + 4:08X}")
+        asm(f"mv_s #${DMAMISS_LONG_CMD:08X},r17")
+        _dma_wait(asm, "mdmactl")
+        asm("st_s r17,mdmacptr")
+        for _ in range(gap):
+            asm("nop")
+        asm("ld_s (r18),r24")
+        asm("nop")
+        act = asm.label("act")
+        for line in (f"{act}:", "ld_s mdmactl,r13", "nop", "and #$F,r13", f"bra ne,{act},nop",
+                     "ld_s (r18),r25", "nop", "add #4,r18", "ld_s (r18),r26", "nop",
+                     f"mv_s #${pattern:08X},r27"):
+            asm(line)
+        for i, reg in enumerate(("r24", "r25", "r26", "r27")):
+            asm.store(reg, i)
+    return body
+
+
 def generate_t0_boot():
     asm, tests = header("T0: boot details"), []
     asm += test_block("_t0_mpectl", _mpectl_test())
@@ -3765,6 +3821,12 @@ def generate_t0_boot():
         asm += test_block(entry, _dabreak_test(enable, dabreak, access))
         tests.append({"id": 0x130 + i, "name": f"dabreak_{name}_mpe1", "group": 0, "mpe": 1,
                       "entry": entry, "kind": "identity", "risk": 2, "values": dabreak_value_names()})
+    for i, (rw, gap) in enumerate(DMAMISS_CASES):
+        name = f"dmamiss_{rw}_{gap}"
+        asm += test_block(f"_t0_{name}", _dmamiss_test(i, rw, gap))
+        tests.append({"id": 0x150 + i, "name": f"{name}_mpe0", "group": 0, "mpe": 0,
+                      "entry": f"_t0_{name}", "kind": "identity", "risk": 2,
+                      "values": dmamiss_value_names()})
     asm += test_block("_t0_cachectl", _cachectl_test())
     for m in (1, 2):
         tests.append({"id": 0x110 + m, "name": f"cachectl_mpe{m}", "group": 0, "mpe": m,
