@@ -18,6 +18,9 @@ void screen_init(void);
 /* Give the screen's memory back (the link build). */
 void screen_fini(void);
 
+/* The picture's DMA flags, and where it is. */
+u32 screen_dma_flags(u32 *at);
+
 /* Replace one status row (0 to STATUS_ROWS-1). */
 void screen_status(const char *line, int row);
 

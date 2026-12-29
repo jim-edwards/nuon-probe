@@ -81,7 +81,11 @@ void screen_init(void)
 
     mmlPowerUpGraphics(&sys_res);
     mmlInitGC(&gc, &sys_res);
+#ifdef PROBE_SCREEN16
+    mmlInitDisplayPixmaps(&screen, &sys_res, SCREEN_W, SCREEN_H, e655, 1, 0);
+#else
     mmlInitDisplayPixmaps(&screen, &sys_res, SCREEN_W, SCREEN_H, e888Alpha, 1, 0);
+#endif
     drawable = screen.memP != 0;
     for (y = 0; y < SCREEN_H; y += 8)
         for (x = 0; x < SCREEN_W; x += 8) {
@@ -100,6 +104,12 @@ void screen_init(void)
     queue = _MemAlloc(QUEUE_WORDS * 4, 16, kMemSDRAM);
 #endif
     last_page_field = _VidSync(-1) - PAGE_FIELDS;
+}
+
+u32 screen_dma_flags(u32 *at)
+{
+    *at = (u32)screen.memP;
+    return screen.dmaFlags;
 }
 
 void screen_fini(void)
