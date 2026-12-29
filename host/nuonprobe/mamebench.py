@@ -172,17 +172,18 @@ def dump_params(hw_results):
 
 
 START_TAG = re.compile(r"^start_s(\d+)w(\d+)$")
-PICTURE_FLAGS = re.compile(r"^picture dma flags ([0-9A-Fa-f]{8})")
+PICTURE_FLAGS = re.compile(r"^picture dma flags ([0-9A-Fa-f]{8})(?: at [0-9A-Fa-f]+, filter (\d))?")
 
 
-def picture_type(hw_results):
-    """The pixel type of the picture the runner showed, from its log: the
-    runs before the probe logged it all showed a 32-bit one (type 4)."""
+def picture(hw_results):
+    """The pixel type of the picture the runner showed and its vertical
+    filter's taps, from its log: the runs before the probe logged them
+    all showed a 32-bit one (type 4) through the 2-tap filter."""
     for line in hw_results.get("log", []):
         m = PICTURE_FLAGS.match(line)
         if m:
-            return int(m.group(1), 16) >> 4 & 15
-    return 4
+            return int(m.group(1), 16) >> 4 & 15, int(m.group(2) or 2)
+    return 4, 2
 
 
 def start_state(hw_test):
@@ -200,9 +201,9 @@ def start_state(hw_test):
     return writes
 
 
-def write_lua_data(tests, path, params, picture=4):
+def write_lua_data(tests, path, params, picture=(4, 2)):
     lines = ["return {", "params = { " + ", ".join(f"0x{v:X}" for v in params) + " },",
-             f"picture_type = {picture},", "tests = {"]
+             f"picture_type = {picture[0]}, picture_filter = {picture[1]},", "tests = {"]
     for t in tests:
         lines.append(f'  {{ name = "{t["name"]}", mpe = {t["mpe"]}, code = "{t["code"].hex()}", '
                      f'nvalues = {t["nvalues"]}, timeout_ms = {t["timeout_ms"]}, '
@@ -340,7 +341,7 @@ def run(mame, rompath, elf, suite_path, hw_path, out_dir, only=None,
     for t in tests:
         t["pre"] = start_state(hw["tests"].get(t["name"]))
     data = out_dir / "bench_data.lua"
-    write_lua_data(tests, data, dump_params(hw), picture_type(hw))
+    write_lua_data(tests, data, dump_params(hw), picture(hw))
     lines = run_mame(mame, rompath, data.resolve(), (out_dir / "bench.txt").resolve(), seconds, log)
     bench = parse_output(lines)
     results = compare(bench, hw, suite)

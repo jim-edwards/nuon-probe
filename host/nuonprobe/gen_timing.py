@@ -1967,7 +1967,7 @@ def vidctl_value_names():
     return [f"off{i}" for i in range(32)] + [f"on{i}" for i in range(32)]
 
 
-def _vidctl_test(start, longs=64, readback=False):
+def _vidctl_test(start, longs=64, readback=False, shift=0):
     flags = longs << 16 | DMA_READ
     loops = (40 + 4 * longs + 160 + 15) // 16
 
@@ -2018,6 +2018,8 @@ def _vidctl_test(start, longs=64, readback=False):
             if readback:
                 # vidCtrl as it reads now, in place of the pixel counter
                 asm.comm_read(COMM_VDG, VID_CTRL, "r10")
+                if shift:
+                    asm(f"lsr #{shift},r10")
                 asm("and #$FFF,r10")
             for line in ("asl #22,r20", "copy r26,r21", "asl #12,r21", "or r21,r20", "or r10,r20",
                          "st_s r20,(r2)", "add #4,r2", "sub #1,r22", f"bra ne,{rep},nop"):
@@ -2372,6 +2374,13 @@ def generate_t5_extra():
                                "values": dmaplace_value_names(),
                                "params": {"bus": bus, "read": read, "longs": longs, "vs": "misses"},
                                "partner_mpe": 0, "partner_entry": f"_t5_misser_{bus}"})
+    # vidctlhi_*: the same, keeping vidCtrl's bits 15-4 (the overlay's on
+    # bit is 15)
+    name = "vidctlhi_100"
+    asm += test_block(f"_t5_{name}", _vidctl_test(100, readback=True, shift=4))
+    dmavid.append({"name": f"{name}_mpe1", "group": 5, "mpe": 1, "entry": f"_t5_{name}",
+                 "kind": "functional", "risk": 5, "values": vidctl_value_names(),
+                 "params": {"start": 100}})
     # after the others, so their ids stay as they were
     for t in dmavid:
         tests.append({"id": 0x100 + len(tests), **t})

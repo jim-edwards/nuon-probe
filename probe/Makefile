@@ -20,7 +20,9 @@ include $(VMLABS)/util/nuon_build_tools.mk
 # the on_request ones left out otherwise. LINK=1 builds probe.elf, for a
 # debugger to load and run on a player (docs/link-run.md): its results stay
 # in memory instead of going out on S/PDIF and video. SCREEN=16 makes the
-# picture 16-bit instead of 32-bit.
+# picture 16-bit instead of 32-bit, VFILTER=0 or 4 gives it no vertical
+# filter or the 4-tap one instead of the 2-tap one, and OVERLAY=1 puts a
+# 16-bit overlay over it.
 B ?= ../build
 NUANCE ?= 0
 LINK ?= 0
@@ -39,7 +41,8 @@ endif
 NUON_CD_LIMIT := 4718592
 
 CFLAGS = -O2 -g -mreopt -Wall $(if $(filter 1,$(NUANCE)),-DPROBE_NUANCE,) \
-	$(if $(filter 1,$(LINK)),-DPROBE_LINK,) $(if $(filter 16,$(SCREEN)),-DPROBE_SCREEN16,)
+	$(if $(filter 1,$(LINK)),-DPROBE_LINK,) $(if $(filter 16,$(SCREEN)),-DPROBE_SCREEN16,) \
+	$(if $(VFILTER),-DPROBE_VFILTER=$(VFILTER),) $(if $(filter 1,$(OVERLAY)),-DPROBE_OVERLAY,)
 LIBS = -lmml2d -lmutil
 
 PYTHON ?= python3

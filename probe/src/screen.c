@@ -38,6 +38,14 @@
 static mmlSysResources sys_res;
 static mmlGC gc;
 static mmlDisplayPixmap screen;
+#ifdef PROBE_OVERLAY
+static mmlDisplayPixmap overlay;
+#endif
+/* what _VidConfig gave back for the overlay, or -1 */
+static int overlay_status = -1;
+#ifndef PROBE_VFILTER
+#define PROBE_VFILTER eTwoTapVideoFilter
+#endif
 
 static u32 *queue;
 static int q_head, q_tail, q_count;
@@ -97,7 +105,37 @@ void screen_init(void)
     draw_finder(1, ROWS - 4);
     draw_finder(COLS - 4, ROWS - 4);
     if (drawable)
-        mmlSimpleVideoSetup(&screen, &sys_res, eTwoTapVideoFilter);
+        mmlSimpleVideoSetup(&screen, &sys_res, PROBE_VFILTER);
+#ifdef PROBE_OVERLAY
+    /* a 16-bit overlay as large as the picture, over it */
+    mmlInitDisplayPixmaps(&overlay, &sys_res, SCREEN_W, SCREEN_H, e655, 1, 0);
+    if (drawable && overlay.memP) {
+        VidDisplay display;
+        VidChannel channels[2];
+        int i;
+
+        _VidQueryConfig(&display);
+        for (i = 0; i < 2; i++) {
+            VidChannel *c = &channels[i];
+
+            /* the overlay takes no clusters */
+            c->dmaflags = i ? overlay.dmaFlags & ~(1L << 11) : screen.dmaFlags;
+            c->base = i ? overlay.memP : screen.memP;
+            c->dest_xoff = c->dest_yoff = -1;
+            c->dest_width = SCREEN_W;
+            c->dest_height = SCREEN_H;
+            c->src_xoff = c->src_yoff = 0;
+            c->src_width = SCREEN_W << 16;
+            c->src_height = SCREEN_H << 16;
+            c->clut_select = 0;
+            c->alpha = 0x80;
+            c->vfilter = PROBE_VFILTER;
+            c->hfilter = VID_HFILTER_NONE;
+            c->reserved[0] = c->reserved[1] = c->reserved[2] = c->reserved[3] = c->reserved[4] = 0;
+        }
+        overlay_status = _VidConfig(&display, &channels[0], &channels[1], 0);
+    }
+#endif
 
 #ifndef PROBE_LINK
     /* the link build shows no data pages */
@@ -112,6 +150,22 @@ u32 screen_dma_flags(u32 *at)
     return screen.dmaFlags;
 }
 
+int screen_filter(void)
+{
+    return PROBE_VFILTER;
+}
+
+int screen_overlay(u32 *flags, u32 *at)
+{
+#ifdef PROBE_OVERLAY
+    *flags = overlay.dmaFlags;
+    *at = (u32)overlay.memP;
+#else
+    *flags = *at = 0;
+#endif
+    return overlay_status;
+}
+
 void screen_fini(void)
 {
     if (queue)
@@ -121,6 +175,11 @@ void screen_fini(void)
     if (drawable)
         mmlReleasePixmaps((mmlPixmap *)&screen, &sys_res, 1);
     drawable = 0;
+#ifdef PROBE_OVERLAY
+    if (overlay.memP)
+        mmlReleasePixmaps((mmlPixmap *)&overlay, &sys_res, 1);
+    overlay.memP = 0;
+#endif
 }
 
 void screen_status(const char *line, int row)

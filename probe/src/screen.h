@@ -21,6 +21,13 @@ void screen_fini(void);
 /* The picture's DMA flags, and where it is. */
 u32 screen_dma_flags(u32 *at);
 
+/* The vertical filter the picture is shown with: 0, 2 or 4 taps. */
+int screen_filter(void);
+
+/* The overlay's DMA flags and where it is, and what _VidConfig gave back
+   for it (-1 if there is none). */
+int screen_overlay(u32 *flags, u32 *at);
+
 /* Replace one status row (0 to STATUS_ROWS-1). */
 void screen_status(const char *line, int row);
 

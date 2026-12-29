@@ -71,6 +71,9 @@ local function stop_all()
 				item:write(reg, value)
 			end
 			item:write(CHANNEL_FIELD, (PROBE_CHANNEL[CHANNEL_FIELD] & ~0x780) | (data.picture_type << 7))
+			-- register 8's bits 15-13 are the vertical filter: 0, 2 or 7
+			local filter = ({ [0] = 0, [2] = 2, [4] = 7 })[data.picture_filter]
+			item:write(CHANNEL_COLUMNS, (PROBE_CHANNEL[CHANNEL_COLUMNS] & ~0xE000) | (filter << 13))
 		end
 	end
 end

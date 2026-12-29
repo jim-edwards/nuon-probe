@@ -220,8 +220,17 @@ int main(void)
         msprintf(line, "dump buffer %ld KB at %08lx", (long)(size / 1024), (long)at);
         out_log(line);
         size = screen_dma_flags(&at);
-        msprintf(line, "picture dma flags %08lx at %08lx", (long)size, (long)at);
+        msprintf(line, "picture dma flags %08lx at %08lx, filter %ld", (long)size, (long)at,
+                 (long)screen_filter());
         out_log(line);
+        {
+            int status = screen_overlay(&size, &at);
+
+            if (status != -1) {
+                msprintf(line, "overlay dma flags %08lx at %08lx, _VidConfig %d", (long)size, (long)at, (long)status);
+                out_log(line);
+            }
+        }
     }
 #if !defined(PROBE_NUANCE) && !defined(PROBE_LINK)
     /* The N501's S/PDIF did not arrive bit-exact, so the dumps go on the
