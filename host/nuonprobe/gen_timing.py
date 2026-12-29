@@ -3693,6 +3693,63 @@ def _host_test():
     return body
 
 
+# dabreak_*: the data address breakpoint. dabreak is set and one of
+# mpectl's enables (daRdBrkEn, bit 5; daWrBrkEn, bit 7), excephalten has
+# the breakpoint's halt off, so the MPE goes on with excepsrc bit 3 (and
+# intsrc's exception bit) set, then one access is made. VM Labs' manual:
+# any access covering the dabreak byte triggers, and on Aries 2 the two
+# st_s immediate-to-address forms do not.
+DABREAK_ADDR, EXCEPSRC_ADDR, EXCEPCLR_ADDR = 0x205002F0, 0x20500010, 0x20500020
+INTSRC_ADDR, INTCLR_ADDR = 0x205000D0, 0x205000E0
+DA_TARGET = SCRATCH + 0x40
+DA_READ, DA_WRITE = 0x20, 0x80
+# name, enable, dabreak, access (r2 points at DA_TARGET)
+DABREAK_CASES = [
+    ("st_s", DA_WRITE, DA_TARGET, "st_s r10,(r2)"),
+    ("ld_s", DA_READ, DA_TARGET, "ld_s (r2),r10"),
+    ("ld_s_wr", DA_WRITE, DA_TARGET, "ld_s (r2),r10"),
+    ("st_s_rd", DA_READ, DA_TARGET, "st_s r10,(r2)"),
+    ("ld_s_next", DA_READ, DA_TARGET + 4, "ld_s (r2),r10"),
+    ("ld_s_byte3", DA_READ, DA_TARGET + 3, "ld_s (r2),r10"),
+    ("ld_v", DA_READ, DA_TARGET + 8, "ld_v (r2),v3"),
+    ("st_v", DA_WRITE, DA_TARGET + 12, "st_v v3,(r2)"),
+    ("ld_b", DA_READ, DA_TARGET, "ld_b (r2),r10"),
+    ("ld_b_other", DA_READ, DA_TARGET + 1, "ld_b (r2),r10"),
+    ("ld_w_byte1", DA_READ, DA_TARGET + 1, "ld_w (r2),r10"),
+    ("st_s_abs", DA_WRITE, DA_TARGET, f"st_s r10,${DA_TARGET:08X}"),
+    ("st_s_imm", DA_WRITE, DA_TARGET, f"st_s #$12,${DA_TARGET:08X}"),
+    ("st_s_imm32", DA_WRITE, DA_TARGET, f"st_s #$12345678,${DA_TARGET:08X}"),
+    ("off", 0, DA_TARGET, "st_s r10,(r2)"),
+]
+
+
+def dabreak_value_names():
+    return ["excepsrc", "intsrc", "mpectl"]
+
+
+def _dabreak_test(enable, dabreak, access):
+    def body(asm):
+        for addr, value in ((EXCEPHALTEN_ADDR, 0xFFFFFFF7), (EXCEPCLR_ADDR, 0x1FFF), (INTCLR_ADDR, 0xFFFFFFFF),
+                            (DABREAK_ADDR, dabreak), (MPECTL_ADDR, 0x450), (MPECTL_ADDR, enable)):
+            asm(f"mv_s #${value:08X},r10")
+            asm(f"st_s r10,${addr:08X}")
+        asm(f"mv_s #${DA_TARGET:08X},r2")
+        asm("mv_s #$5A5A5A5A,r10")
+        asm("nop")
+        asm(access)
+        for _ in range(4):
+            asm("nop")
+        for i, addr in enumerate((EXCEPSRC_ADDR, INTSRC_ADDR, MPECTL_ADDR)):
+            asm(f"ld_s ${addr:08X},r11")
+            asm("nop")
+            asm.store("r11", i)
+        for addr, value in ((MPECTL_ADDR, 0x450), (EXCEPCLR_ADDR, 0x1FFF), (INTCLR_ADDR, 1),
+                            (EXCEPHALTEN_ADDR, 0xFFFFFFFF)):
+            asm(f"mv_s #${value:08X},r10")
+            asm(f"st_s r10,${addr:08X}")
+    return body
+
+
 def generate_t0_boot():
     asm, tests = header("T0: boot details"), []
     asm += test_block("_t0_mpectl", _mpectl_test())
@@ -3703,6 +3760,11 @@ def generate_t0_boot():
     asm += test_block("_t0_host", _host_test())
     tests.append({"id": 0x120, "name": "host_mpe1", "group": 0, "mpe": 1, "entry": "_t0_host",
                   "kind": "identity", "risk": 2, "values": host_value_names()})
+    for i, (name, enable, dabreak, access) in enumerate(DABREAK_CASES):
+        entry = f"_t0_dabreak_{name}"
+        asm += test_block(entry, _dabreak_test(enable, dabreak, access))
+        tests.append({"id": 0x130 + i, "name": f"dabreak_{name}_mpe1", "group": 0, "mpe": 1,
+                      "entry": entry, "kind": "identity", "risk": 2, "values": dabreak_value_names()})
     asm += test_block("_t0_cachectl", _cachectl_test())
     for m in (1, 2):
         tests.append({"id": 0x110 + m, "name": f"cachectl_mpe{m}", "group": 0, "mpe": m,
