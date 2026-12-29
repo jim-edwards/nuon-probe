@@ -1952,6 +1952,99 @@ def _dma_line_test(first, at, longs=127, read=True):
     return body
 
 
+# vidctl_*: when a vidCtrl write takes effect. From line 100 of the first
+# field (the line counter at 100), 32 Main Bus reads of 64 longs, each 8
+# lines after the last, 1000 ticks into the window, timed as dmaplace's
+# are, with the main channel
+# turned off before the first; then it is turned back on and 32 more. A
+# read the display holds up shows the channel fetching. VIDCTL_START is the
+# line the first write waits for, either field.
+VIDCTL_START = (100, 363)
+VIDCTL_STEP = 8
+
+
+def vidctl_value_names():
+    return [f"off{i}" for i in range(32)] + [f"on{i}" for i in range(32)]
+
+
+def _vidctl_test(start, longs=64, readback=False):
+    flags = longs << 16 | DMA_READ
+    loops = (40 + 4 * longs + 160 + 15) // 16
+
+    def body(asm):
+        asm(f"mv_s #${DUMP_PARAMS:08X},r1")
+        asm("ld_s (r1),r16")
+        asm("nop")
+        for line in (f"mv_s #${DMA_CMD:08X},r17", f"mv_s #${flags:08X},r13", "st_s r13,(r17)",
+                     f"mv_s #${DMA_CMD + 4:08X},r15", "st_s r16,(r15)",
+                     f"mv_s #${DMA_CMD + 8:08X},r15", f"mv_s #${DMA_INTERNAL:08X},r13",
+                     "st_s r13,(r15)", "mv_s #RESULTS,r2"):
+            asm(line)
+        first = asm.label("first")
+        asm(f"{first}:")
+        asm.comm_read(COMM_VDG, VID_VCNT, "r21")
+        for line in (f"cmp #{start},r21", f"bra ne,{first},nop"):
+            asm(line)
+        asm.comm_read(COMM_VDG, VID_CTRL, "r25")
+        asm(f"mv_s #${~VIDBUS_OFF_MASK & 0xFFFFFFFF:08X},r24")
+        asm("and r25,r24")
+        for half in ("off", "on"):
+            asm.comm_write(COMM_VDG, VID_CTRL, "r24" if half == "off" else "r25")
+            asm("mv_s #32,r22")
+            rep, lines, same, top = (asm.label(x) for x in ("rep", "lines", "same", "tick"))
+            asm(f"{rep}:")
+            _dma_wait(asm, "mdmactl")
+            # VIDCTL_STEP changes of the line counter
+            asm(f"mv_s #{VIDCTL_STEP},r23")
+            asm.comm_read(COMM_VDG, VID_VCNT, "r26")
+            asm(f"{lines}:")
+            asm(f"{same}:")
+            asm.comm_read(COMM_VDG, VID_VCNT, "r21")
+            for line in ("cmp r26,r21", f"bra eq,{same},nop", "copy r21,r26", "sub #1,r23",
+                         f"bra ne,{lines},nop"):
+                asm(line)
+            # and then a place in the picture
+            mid = asm.label("mid")
+            asm(f"{mid}:")
+            asm.comm_read(COMM_VDG, VID_HCNT, "r10")
+            for line in (f"cmp #{0x21F + 1000},r10", f"bra lt,{mid},nop",
+                         "mv_s #0,r20", "mv_s #0,r12", "mv_s #0,r13", f"st_s #{loops},rc0",
+                         "st_s r17,mdmacptr", f"{top}:"):
+                asm(line)
+            for i in range(16):
+                extra = {12: "|dec rc0", 13: f"|bra c0ne,{top}"}.get(i, "")
+                _packet(asm, f"ld_s mdmactl,r13|and #$F,r13,r12|{DMA_TICK_SAMPLE}{extra}")
+            _dma_wait(asm, "mdmactl")
+            if readback:
+                # vidCtrl as it reads now, in place of the pixel counter
+                asm.comm_read(COMM_VDG, VID_CTRL, "r10")
+                asm("and #$FFF,r10")
+            for line in ("asl #22,r20", "copy r26,r21", "asl #12,r21", "or r21,r20", "or r10,r20",
+                         "st_s r20,(r2)", "add #4,r2", "sub #1,r22", f"bra ne,{rep},nop"):
+                asm(line)
+    return body
+
+
+# *_vsmiss: placement tests run with MPE 0 as a partner making cache misses
+# without a break, a line at a time through 64 KB, of System Bus SDRAM
+# (against Other Bus transfers) or Main Bus SDRAM (against Main Bus ones),
+# to see how fills from another MPE share the bus.
+MISSER_BASE = {"other": 0x80600000, "main": 0x40680000}
+MISSER_BYTES = 0x10000
+
+
+def _misser(name, base):
+    def body(asm):
+        top = asm.label("top")
+        for line in (f"{top}:", f"mv_s #${base:08X},r1", f"mv_s #{MISSER_BYTES // 32},r2"):
+            asm(line)
+        more = asm.label("more")
+        for line in (f"{more}:", "ld_s (r1),r3", "add #32,r1", "sub #1,r2", f"bra ne,{more},nop",
+                     f"bra {top},nop"):
+            asm(line)
+    return test_block(f"_t5_misser_{name}", body, done=False)
+
+
 # pixel DMA timed as dmatick times linear: (name, pixel type, xlen, ylen,
 # vertical, direct) into a 64-wide map in the runner's pixel buffer
 PIX_TICK_TESTS = (
@@ -2256,6 +2349,29 @@ def generate_t5_extra():
         dmavid.append({"name": f"{name}_mpe1", "group": 5, "mpe": 1, "entry": entry,
                        "kind": "functional", "risk": 5, "values": dmaplace_value_names(),
                        "params": {"first": first, "at": DMALINE_AT[0], "read": False}})
+    for start in VIDCTL_START:
+        name = f"vidctl_{start}"
+        entry = f"_t5_{name}"
+        asm += test_block(entry, _vidctl_test(start))
+        dmavid.append({"name": f"{name}_mpe1", "group": 5, "mpe": 1, "entry": entry,
+                       "kind": "functional", "risk": 5, "values": vidctl_value_names(),
+                       "params": {"start": start}})
+        name = f"vidctlrb_{start}"
+        entry = f"_t5_{name}"
+        asm += test_block(entry, _vidctl_test(start, readback=True))
+        dmavid.append({"name": f"{name}_mpe1", "group": 5, "mpe": 1, "entry": entry,
+                       "kind": "functional", "risk": 5, "values": vidctl_value_names(),
+                       "params": {"start": start}})
+    for bus, place, lengths in (("other", "otherplace", (4, 32, 128)), ("main", "dmaplace", (4, 32, 64))):
+        asm += _misser(bus, MISSER_BASE[bus])
+        for read in (True, False):
+            rw = "read" if read else "write"
+            for longs in lengths:
+                dmavid.append({"name": f"{place}_{rw}_{longs}_vsmiss_mpe1", "group": 5, "mpe": 1,
+                               "entry": f"_t5_{place}_{rw}_{longs}", "kind": "quiet", "risk": 5,
+                               "values": dmaplace_value_names(),
+                               "params": {"bus": bus, "read": read, "longs": longs, "vs": "misses"},
+                               "partner_mpe": 0, "partner_entry": f"_t5_misser_{bus}"})
     # after the others, so their ids stay as they were
     for t in dmavid:
         tests.append({"id": 0x100 + len(tests), **t})
