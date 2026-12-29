@@ -8,7 +8,8 @@ Each [[test]] has:
     group       0-9 (T0-T9); the full id is group << 24 | id
     mpe         0-3, or "self" to run as a function on the main MPE
     entry       assembly label; MPE tests also need <entry>_end
-    kind        identity, timing, functional or dump
+    kind        identity, timing, functional, dump or quiet (functional, with
+                the runner off the buses while it runs)
     risk        0 (safest) to 9; the suite runs in order of risk
     values      names of the 32-bit values the test reports, in order
     params      optional table, for the host and generators
@@ -29,7 +30,7 @@ import zlib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-KINDS = ("identity", "timing", "functional", "dump")
+KINDS = ("identity", "timing", "functional", "dump", "quiet")
 SELF = 0xFF
 DEFAULT_TIMEOUT_US = 2_000_000
 

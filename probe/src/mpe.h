@@ -26,6 +26,7 @@ typedef struct {
 
 /* kind indices, as in host/nuonprobe/suite.py */
 #define KIND_DUMP 3
+#define KIND_QUIET 4
 
 /* The id of the test being run, for tests that send their own frames. */
 extern u32 current_test_id;

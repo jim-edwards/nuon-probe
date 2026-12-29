@@ -1821,26 +1821,56 @@ def _dma_tick_test(bus, read, longs, display_off=False, repeats=DMA_TICK_REPEATS
 # after it (21-12) and the pixel counter before it (11-0).
 DMAPLACE_LENGTHS = (1, 4, 8, 16, 32, 48, 64, 127)
 DMAPLACE_REPEATS = 64
+# (name, pixel type, xlen, ylen)
+PIXPLACE_TESTS = (("t4_8", 4, 8, 1), ("t4_32", 4, 32, 1), ("t4_64", 4, 64, 1),
+                  ("t4_8x8", 4, 8, 8), ("t2_32", 2, 32, 1), ("t2_64", 2, 64, 1))
+OTHERPLACE_LENGTHS = (4, 32, 128)
+MPE2PLACE_LENGTHS = (4, 16, 64)
 
 
 def dmaplace_value_names():
     return [f"t{i}" for i in range(DMAPLACE_REPEATS)]
 
 
-def _dma_place_test(read, longs):
-    flags = longs << 16 | (DMA_READ if read else 0)
-    window = 40 + 4 * longs + 160
+def _dma_place_test(read, longs, bus="main", pixel=None):
+    """A dmaplace test: a linear transfer of longs on bus, or with pixel
+    (pixel type, xlen, ylen) a pixel transfer on the Main Bus."""
+    ctl, ptr = ("mdmactl", "mdmacptr") if bus == "main" else ("odmactl", "odmacptr")
+    if pixel:
+        ptype, xlen, ylen = pixel
+        flags = 8 << 16 | 3 << 14 | (DMA_READ if read else 0) | ptype << 4
+        window = 160 + 8 * max(xlen * ylen, longs)
+    else:
+        flags = longs << 16 | (DMA_READ if read else 0)
+        window = 40 + 4 * longs + 160 if bus == "main" else 60 + 6 * longs + 160
     loops = (window + 15) // 16
 
     def body(asm):
-        # the runner's buffer, in Main Bus SDRAM, both ways
-        asm(f"mv_s #${DUMP_PARAMS:08X},r1")
-        asm("ld_s (r1),r16")
-        asm("nop")
-        for line in (f"mv_s #${DMA_CMD:08X},r17", f"mv_s #${flags:08X},r13", "st_s r13,(r17)",
-                     f"mv_s #${DMA_CMD + 4:08X},r15", "st_s r16,(r15)",
-                     f"mv_s #${DMA_CMD + 8:08X},r15", f"mv_s #${DMA_INTERNAL:08X},r13",
-                     "st_s r13,(r15)", "mv_s #RESULTS,r2", f"mv_s #{DMAPLACE_REPEATS},r22"):
+        if pixel:
+            asm(f"mv_s #${DUMP_PARAMS + 8:08X},r1")
+            asm("ld_s (r1),r16")
+            asm("nop")
+            cmd = [flags, None, xlen << 16, ylen << 16, DMA_INTERNAL]
+        elif bus == "main":
+            # the runner's buffer, in Main Bus SDRAM, both ways
+            asm(f"mv_s #${DUMP_PARAMS:08X},r1")
+            asm("ld_s (r1),r16")
+            asm("nop")
+            cmd = [flags, None, DMA_INTERNAL]
+        else:
+            # reads from System Bus SDRAM; writes into MPE 2's data RAM, idle
+            asm(f"mv_s #${0x80400000 if read else 0x21100600:08X},r16")
+            cmd = [flags, None, DMA_INTERNAL]
+        asm(f"mv_s #${DMA_CMD:08X},r17")
+        for i, v in enumerate(cmd):
+            if i:
+                asm(f"mv_s #${DMA_CMD + 4 * i:08X},r15")
+            if v is None:
+                asm("st_s r16,(r15)")
+            else:
+                asm(f"mv_s #${v:08X},r13")
+                asm("st_s r13,(r17)" if i == 0 else "st_s r13,(r15)")
+        for line in ("mv_s #RESULTS,r2", f"mv_s #{DMAPLACE_REPEATS},r22"):
             asm(line)
         # start on line 30 to 199 of a field, so that all the transfers
         # (about 8 lines' worth) are in the picture
@@ -1853,19 +1883,19 @@ def _dma_place_test(read, longs):
             asm(line)
         rep, idle, delay, top = asm.label("rep"), asm.label("idle"), asm.label("delay"), asm.label("tick")
         asm(f"{rep}:")
-        _dma_wait(asm, "mdmactl")
-        for line in (f"{idle}:", "ld_s mdmactl,r13", "nop", "and #$F,r13", f"bra ne,{idle},nop",
+        _dma_wait(asm, ctl)
+        for line in (f"{idle}:", f"ld_s {ctl},r13", "nop", "and #$F,r13", f"bra ne,{idle},nop",
                      "copy r22,r11", "and #31,r11", "add #1,r11",
                      f"{delay}:", "sub #1,r11", f"bra ne,{delay},nop"):
             asm(line)
         asm.comm_read(COMM_VDG, VID_HCNT, "r10")
         for line in ("mv_s #0,r20", "mv_s #0,r12", "mv_s #0,r13", f"st_s #{loops},rc0",
-                     "st_s r17,mdmacptr", f"{top}:"):
+                     f"st_s r17,{ptr}", f"{top}:"):
             asm(line)
         for i in range(16):
             extra = {12: "|dec rc0", 13: f"|bra c0ne,{top}"}.get(i, "")
-            _packet(asm, f"ld_s mdmactl,r13|and #$F,r13,r12|{DMA_TICK_SAMPLE}{extra}")
-        _dma_wait(asm, "mdmactl")
+            _packet(asm, f"ld_s {ctl},r13|and #$F,r13,r12|{DMA_TICK_SAMPLE}{extra}")
+        _dma_wait(asm, ctl)
         asm.comm_read(COMM_VDG, VID_VCNT, "r21")
         for line in ("asl #22,r20", "asl #12,r21", "or r21,r20", "or r10,r20",
                      "st_s r20,(r2)", "add #4,r2", "sub #1,r22", f"bra ne,{rep},nop"):
@@ -2126,6 +2156,41 @@ def generate_t5_extra():
                       "entry": entry, "kind": "functional", "risk": 5, "values": BDU_VALUES,
                       "params": {"k": k, "cbp": cbp, "intra": intra},
                       "partner_mpe": 1, "partner_entry": f"_t5_bdufeed_{name}"})
+    # pixel DMA, the Other Bus, and MPE 2's Main Bus DMA from places in
+    # the picture, as dmaplace's
+    for read in (True, False):
+        for name, ptype, xlen, ylen in PIXPLACE_TESTS:
+            full = f"pixplace_{name}_{'read' if read else 'write'}"
+            entry = f"_t5_{full}"
+            longs = (xlen * ylen * PIX_TICK_BITS[ptype] + 31) // 32
+            asm += test_block(entry, _dma_place_test(read, longs, pixel=(ptype, xlen, ylen)))
+            dmavid.append({"name": f"{full}_mpe1", "group": 5, "mpe": 1, "entry": entry,
+                           "kind": "functional", "risk": 5, "values": dmaplace_value_names(),
+                           "params": {"type": ptype, "xlen": xlen, "ylen": ylen, "read": read,
+                                      "longs": longs}})
+        for longs in OTHERPLACE_LENGTHS:
+            name = f"otherplace_{'read' if read else 'write'}_{longs}"
+            entry = f"_t5_{name}"
+            asm += test_block(entry, _dma_place_test(read, longs, bus="other"))
+            dmavid.append({"name": f"{name}_mpe1", "group": 5, "mpe": 1, "entry": entry,
+                           "kind": "functional", "risk": 5, "values": dmaplace_value_names(),
+                           "params": {"bus": "other", "read": read, "longs": longs}})
+        for longs in MPE2PLACE_LENGTHS:
+            name = f"dmaplace_{'read' if read else 'write'}_{longs}"
+            dmavid.append({"name": f"{name}_mpe2", "group": 5, "mpe": 2, "entry": f"_t5_{name}",
+                           "kind": "functional", "risk": 5, "values": dmaplace_value_names(),
+                           "params": {"bus": "main", "read": read, "longs": longs}})
+    # the same with the runner quiet while they run, which leaves the
+    # buses to the display and the runner's interrupts
+    for read in (True, False):
+        rw = "read" if read else "write"
+        for bus, name, lengths in (("other", "otherplace", OTHERPLACE_LENGTHS),
+                                   ("main", "dmaplace", MPE2PLACE_LENGTHS)):
+            for longs in lengths:
+                dmavid.append({"name": f"{name}_{rw}_{longs}_quiet_mpe1", "group": 5, "mpe": 1,
+                               "entry": f"_t5_{name}_{rw}_{longs}", "kind": "quiet", "risk": 5,
+                               "values": dmaplace_value_names(),
+                               "params": {"bus": bus, "read": read, "longs": longs}})
     # after the others, so their ids stay as they were
     for t in dmavid:
         tests.append({"id": 0x100 + len(tests), **t})

@@ -73,6 +73,11 @@ static u32 *values_buf;
 /* Poll a running test this often, so the polling barely disturbs it. */
 #define POLL_INTERVAL_US 1000
 
+/* A quiet test runs with the runner in a loop of registers first, for
+   about this many turns (a few ms at least), so that only its interrupts
+   use the buses. */
+#define QUIET_TURNS 1000000UL
+
 static u32 *alloc_dump_buf(int pool)
 {
     u32 *buf;
@@ -274,6 +279,12 @@ static int run_on_mpe(const suite_entry *t, u32 *values, int max_values, u32 tim
         return ST_SKIPPED;
 
     start(m, t->entry, t->end);
+    if (t->kind == KIND_QUIET) {
+        unsigned long turns;
+
+        for (turns = QUIET_TURNS; turns; turns--)
+            __asm__ volatile ("");
+    }
 
     t0 = now_us();
     started = _TimeElapsed(0, 0);
