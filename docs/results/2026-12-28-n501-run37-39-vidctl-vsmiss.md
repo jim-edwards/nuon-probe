@@ -28,7 +28,7 @@ like the player turning the display back on at the next field is the BIOS.
 with MPE 0 as a partner making cache misses without a break, a 32-byte
 line at a time through 64 KB: of System Bus SDRAM for the Other Bus tests,
 of Main Bus SDRAM for the Main Bus ones. Medians and means, against the
-same transfers with no partner (run 31 and run 29):
+same transfers as `quiet` tests with no partner (run 31):
 
 | transfer | alone | against misses |
 | --- | --- | --- |
@@ -38,10 +38,10 @@ same transfers with no partner (run 31 and run 29):
 | Other Bus write, 4 longs | 23 / 34.7 | 54 / 121.1 |
 | Other Bus write, 32 longs | 75 / 88.8 | 72 / 81.0 |
 | Other Bus write, 128 longs | 240 / 253.9 | 242 / 249.2 |
-| Main Bus read, 4 longs | 37 / 37.8 | 40 / 45.0 |
-| Main Bus read, 64 longs | 112 / 123.0 | 126 / 119.5 |
-| Main Bus write, 4 longs | 18 / 18.5 | 18 / 21.0 |
-| Main Bus write, 64 longs | 88 / 89.9 | 101 / 110.8 |
+| Main Bus read, 4 longs | 35 / 37.3 | 40 / 45.0 |
+| Main Bus read, 64 longs | 108 / 110.7 | 126 / 119.5 |
+| Main Bus write, 4 longs | 18 / 18.3 | 18 / 21.0 |
+| Main Bus write, 64 longs | 87 / 88.2 | 101 / 110.8 |
 
 Reads from System Bus SDRAM share it with the misses and take up to twice
 as long; Other Bus writes into another MPE's data RAM, which do not touch
